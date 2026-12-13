@@ -40,11 +40,15 @@ AWSSDK.SecretsManager
 Amazon.CDK.Lib
 Constructs
 
+# Test projects only: an independent check that HookR's own envelope matches CloudEvents 1.0.
+# Decided by Jeff on December 13, 2026. No src/ project may reference it (architecture test, card M3c-03).
+CloudNative.CloudEvents
+CloudNative.CloudEvents.*
+
 # .NET tools
 dotnet-reportgenerator-globaltool
 
 # Not yet allowed, each waits on a decision by Jeff:
 # Polly / Polly.Core: the plan's open item on the Polly maintenance fee must be settled first.
-# CloudNative.CloudEvents: the plan does not say whether HookR uses the SDK or its own envelope type.
 # Microsoft.Playwright: arrives with M7d.
 # dotnet-stryker: arrives with M20 (v0.2.0).
