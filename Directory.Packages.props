@@ -12,11 +12,12 @@
   </ItemGroup>
 
   <ItemGroup Label="Storage">
-    <!-- EF Core 10.0.x and the Npgsql provider line built for it; 11.x targets .NET 11. -->
+    <!-- EF Core 10.0.x, its SQL Server provider, and the Npgsql provider line built for it; 11.x targets .NET 11. -->
     <!-- Transitive pin: the Npgsql provider asks for EF Core 10.0.15 and Design brings 10.0.16. Pinning Relational
          (which requires EF Core of its own version) gives every project one EF Core version. -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
   </ItemGroup>
 
@@ -26,6 +27,7 @@
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="NetArchTest.Rules" Version="1.3.2" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />
+    <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />

@@ -1,4 +1,3 @@
-using System.Data.Common;
 using HookR.Core.Storage;
 using HookR.Storage.Postgres;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +15,7 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
 {
     protected override IInboxStore CreateInboxStore(bool failOutboxInsert = false)
     {
-        IInterceptor[] interceptors = failOutboxInsert ? [new FailOutboxInsert()] : [];
+        IInterceptor[] interceptors = failOutboxInsert ? [new FailOutboxInsert("INSERT INTO outbox_deliveries")] : [];
         return new PostgresInboxStore(
             new Factory(fixture.Options(interceptors)),
             new SingleTenantDatabaseResolver(new TenantDatabase(TenantId, "hookr")));
@@ -182,37 +181,5 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
     private sealed class Factory(DbContextOptions<HookRDbContext> options) : IDbContextFactory<HookRDbContext>
     {
         public HookRDbContext CreateDbContext() => new(options);
-    }
-
-    // Fails the outbox insert after the inbox row is written, to prove both commit together or not at all.
-    private sealed class FailOutboxInsert : DbCommandInterceptor
-    {
-        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<DbDataReader> result,
-            CancellationToken cancellationToken = default)
-        {
-            if (command.CommandText.Contains("INSERT INTO outbox_deliveries", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("Injected failure after the inbox insert.");
-            }
-
-            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
-        }
-
-        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
-            DbCommand command,
-            CommandEventData eventData,
-            InterceptionResult<int> result,
-            CancellationToken cancellationToken = default)
-        {
-            if (command.CommandText.Contains("INSERT INTO outbox_deliveries", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("Injected failure after the inbox insert.");
-            }
-
-            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
-        }
     }
 }

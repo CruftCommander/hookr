@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/HookR.Core/HookR.Core.csproj" />
     <Project Path="src/HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
+    <Project Path="src/HookR.Storage.SqlServer/HookR.Storage.SqlServer.csproj" />
     <Project Path="src/HookR.Verifiers/HookR.Verifiers.csproj" />
   </Folder>
   <Folder Name="/tests/">
