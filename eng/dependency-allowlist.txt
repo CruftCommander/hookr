@@ -1,0 +1,50 @@
+# NuGet packages and .NET tools HookR may depend on. Checked in CI by eng/ci/dependency_allowlist.py.
+# One id per line; a trailing * allows a prefix. Adding or widening a line is a stop rule for agents:
+# open the pull request as a draft, name the package, the version, the license, and why, and wait for Jeff.
+
+# Test stack (plan: testing section)
+Microsoft.NET.Test.Sdk
+xunit.v3*
+xunit.runner.visualstudio
+Shouldly
+coverlet.collector
+Microsoft.Extensions.TimeProvider.Testing
+NetArchTest.Rules
+Testcontainers
+Testcontainers.PostgreSql
+Testcontainers.MsSql
+WireMock.Net
+Microsoft.AspNetCore.Mvc.Testing
+
+# First-party runtime
+Microsoft.Extensions.*
+Microsoft.AspNetCore.*
+Microsoft.EntityFrameworkCore.*
+Microsoft.Data.SqlClient
+
+# Storage
+Npgsql
+Npgsql.EntityFrameworkCore.PostgreSQL
+
+# Observability
+OpenTelemetry
+OpenTelemetry.*
+
+# AWS sinks and secrets (M4c, M6)
+AWSSDK.Core
+AWSSDK.SQS
+AWSSDK.SimpleNotificationService
+AWSSDK.SecretsManager
+
+# CDK stack (M6)
+Amazon.CDK.Lib
+Constructs
+
+# .NET tools
+dotnet-reportgenerator-globaltool
+
+# Not yet allowed, each waits on a decision by Jeff:
+# Polly / Polly.Core: the plan's open item on the Polly maintenance fee must be settled first.
+# CloudNative.CloudEvents: the plan does not say whether HookR uses the SDK or its own envelope type.
+# Microsoft.Playwright: arrives with M7d.
+# dotnet-stryker: arrives with M20 (v0.2.0).

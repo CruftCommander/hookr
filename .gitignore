@@ -8,3 +8,7 @@ TestResults/
 .env.*
 appsettings.Development.json
 cdk.out/
+__pycache__/
+*.pyc
+coverage-merged/
+coverage-raw/

@@ -1,0 +1,15 @@
+{
+  "$comment": "Coverage floors from the HookR test coverage policy. A floor only ever goes up; lowering one is a stop rule (see CLAUDE.md). Components are skipped until their assembly exists, then gated.",
+  "overall": { "line": 80, "branch": 70 },
+  "components": {
+    "HookR.Verifiers": { "line": 100, "branch": 100 },
+    "HookR.Core": { "branch": 90 },
+    "HookR.Storage.Postgres": { "branch": 90 },
+    "HookR.Storage.SqlServer": { "branch": 90 }
+  },
+  "separate": {
+    "HookR.Demo*": { "line": 60 },
+    "*.Cdk*": { "line": 60 }
+  },
+  "ratchetTolerance": 0.1
+}

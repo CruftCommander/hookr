@@ -1,0 +1,157 @@
+# HookR CI. These jobs are the required status checks on main (see CLAUDE.md, "CI is the judge").
+# No job uses a repository secret, so CI behaves the same on forks and needs no AWS account.
+# LocalStack is deliberately absent: it needs an auth token, so it can never be a required check.
+#
+# Before M1 there is no solution file. Until HookR.slnx exists, the .NET jobs pass with a notice;
+# once it exists, every gate below is mandatory, including the architecture test project.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  SOLUTION: HookR.slnx
+  ARCH_TESTS: tests/HookR.ArchitectureTests
+  GITLEAKS_VERSION: "8.30.1"
+  # sha256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's checksums file.
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+jobs:
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          curl -sSLf -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum --check --strict
+          tar -xzf gitleaks.tgz gitleaks && rm gitleaks.tgz
+      - name: Scan full git history
+        run: ./gitleaks git . --config .gitleaks.toml --redact --verbose --exit-code 1
+
+  ci-tooling:
+    name: ci-tooling
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Unit tests for the CI scripts
+        run: python3 -m unittest discover -s eng/ci/tests -v
+      - name: Verifier test vectors match their published values
+        run: python3 eng/ci/check_vectors.py
+      - name: Dependencies are on the allowlist
+        run: python3 eng/ci/dependency_allowlist.py
+
+  build-test:
+    name: build-test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect solution
+        id: sln
+        shell: bash
+        run: |
+          if [ -f "$SOLUTION" ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::$SOLUTION not found (pre-M1); skipping build and test."; fi
+      - uses: actions/setup-dotnet@v6
+        if: steps.sln.outputs.present == 'true'
+        with:
+          global-json-file: global.json
+      - name: Restore (locked)
+        if: steps.sln.outputs.present == 'true'
+        run: dotnet restore ${{ env.SOLUTION }} --locked-mode
+      - name: Build (warnings are errors)
+        if: steps.sln.outputs.present == 'true'
+        run: dotnet build ${{ env.SOLUTION }} --no-restore -c Release -warnaserror
+      # Linux runs everything, including Testcontainers suites, and collects coverage.
+      - name: Test with coverage (Linux)
+        if: steps.sln.outputs.present == 'true' && runner.os == 'Linux'
+        run: >
+          dotnet test ${{ env.SOLUTION }} --no-build -c Release
+          --settings eng/coverage.runsettings
+          --results-directory TestResults
+          --logger "trx"
+      # GitHub's Windows runners cannot run Linux containers, so container-backed tests carry
+      # [Trait("Category", "Integration")] and are filtered out here.
+      - name: Test without containers (Windows)
+        if: steps.sln.outputs.present == 'true' && runner.os == 'Windows'
+        run: dotnet test ${{ env.SOLUTION }} --no-build -c Release --filter "Category!=Integration" --logger "trx"
+      - name: Upload coverage
+        if: steps.sln.outputs.present == 'true' && runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: TestResults/**/coverage.cobertura.xml
+          if-no-files-found: error
+
+  coverage:
+    name: coverage
+    needs: build-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect solution
+        id: sln
+        run: |
+          if [ -f "$SOLUTION" ]; then echo "present=true" >> "$GITHUB_OUTPUT"
+          else echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::$SOLUTION not found (pre-M1); no coverage to gate."; fi
+      - uses: actions/setup-dotnet@v6
+        if: steps.sln.outputs.present == 'true'
+        with:
+          global-json-file: global.json
+      - uses: actions/download-artifact@v8
+        if: steps.sln.outputs.present == 'true'
+        with:
+          name: coverage
+          path: coverage-raw
+      - name: Merge reports
+        if: steps.sln.outputs.present == 'true'
+        run: |
+          dotnet tool restore
+          dotnet tool run reportgenerator -reports:"coverage-raw/**/coverage.cobertura.xml" -targetdir:coverage-merged -reporttypes:"Cobertura;MarkdownSummaryGithub"
+          cat coverage-merged/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Enforce gates and ratchet
+        if: steps.sln.outputs.present == 'true'
+        run: python3 eng/ci/coverage_gate.py coverage-merged/Cobertura.xml
+
+  architecture:
+    name: architecture
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Detect solution
+        id: sln
+        run: |
+          if [ ! -f "$SOLUTION" ]; then echo "present=false" >> "$GITHUB_OUTPUT"; echo "::notice::$SOLUTION not found (pre-M1); no architecture to test."; exit 0; fi
+          if [ ! -d "$ARCH_TESTS" ]; then echo "::error::$SOLUTION exists but $ARCH_TESTS does not. The NetArchTest project is mandatory once the solution exists."; exit 1; fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@v6
+        if: steps.sln.outputs.present == 'true'
+        with:
+          global-json-file: global.json
+      - name: Layer and dependency-injection rules (NetArchTest)
+        if: steps.sln.outputs.present == 'true'
+        run: dotnet test ${{ env.ARCH_TESTS }} -c Release
