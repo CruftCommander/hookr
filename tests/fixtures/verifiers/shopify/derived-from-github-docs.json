@@ -1,0 +1,30 @@
+{
+  "id": "shopify-derived-from-github-docs",
+  "provider": "shopify",
+  "kind": "derived",
+  "scheme": "hmac-sha256-base64",
+  "source": {
+    "publisher": "Shopify Dev Docs",
+    "title": "Verify webhook deliveries",
+    "url": "https://shopify.dev/docs/apps/build/webhooks/verify-deliveries",
+    "retrieved": "2026-12-13",
+    "why": "Shopify publishes the algorithm (base64 of HMAC-SHA256 over the raw body, keyed by the app's client secret) but no fixed vector."
+  },
+  "derivedFrom": {
+    "fixture": "github/docs-hello-world.json",
+    "transform": "Shopify's digest is the same HMAC-SHA256 over the raw body as GitHub's; only the encoding differs. The expected header is GitHub's official hex digest re-encoded as base64, so it is anchored to a published value and not computed by the code under test."
+  },
+  "secret": {
+    "encoding": "utf8",
+    "value": "It's a Secret to Everybody"
+  },
+  "body": {
+    "encoding": "utf8",
+    "value": "Hello, World!"
+  },
+  "headers": {
+    "X-Shopify-Hmac-Sha256": "dXEH6g6yUJ/CESIczphLijdXC211hsIsRvQ3nIsEPhc="
+  },
+  "expected": "valid",
+  "notes": "Shopify signs no timestamp. Replace this fixture with an official one if Shopify ever publishes a fixed example."
+}

@@ -1,0 +1,28 @@
+{
+  "id": "stripe-dotnet-event-test-signature",
+  "provider": "stripe",
+  "kind": "official",
+  "scheme": "stripe-v1",
+  "source": {
+    "publisher": "Stripe, official .NET SDK (stripe/stripe-dotnet) test suite",
+    "title": "EventUtilityTest.cs",
+    "url": "https://github.com/stripe/stripe-dotnet/blob/master/src/StripeTests/Services/Events/EventUtilityTest.cs",
+    "retrieved": "2026-12-13",
+    "bodyUrl": "https://github.com/stripe/stripe-dotnet/blob/master/src/StripeTests/Resources/event_test_signature.json",
+    "why": "Stripe's docs describe the scheme but publish no fixed vector; Stripe's own SDK test is the closest official source."
+  },
+  "secret": {
+    "encoding": "utf8",
+    "value": "webhook_secret"
+  },
+  "body": {
+    "file": "bodies/event_test_signature.json",
+    "lineEndings": "lf"
+  },
+  "headers": {
+    "Stripe-Signature": "t=1533204620,v1=2220f87ef101a04665f11cdf770523143f875572008577fa0f20882ddb9cc3c7,v0=63f3a72374a733066c4be69ed7f8e5ac85c22c9f0a6a612ab9a025a9e4ee7eef"
+  },
+  "verifyAtUnix": 1533204720,
+  "expected": "valid",
+  "notes": "Signed content is {t}.{body}. The SDK test verifies at t+100 with the default 300-second tolerance. The v0 entry is a legacy scheme HookR must ignore; only v1 counts. The SDK normalizes CRLF to LF before signing, and this file is stored with LF (see .gitattributes)."
+}

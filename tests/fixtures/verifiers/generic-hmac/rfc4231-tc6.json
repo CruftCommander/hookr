@@ -1,0 +1,27 @@
+{
+  "id": "generic-hmac-rfc4231-tc6",
+  "provider": "generic-hmac",
+  "kind": "official",
+  "scheme": "hmac-primitive",
+  "source": {
+    "publisher": "IETF",
+    "title": "RFC 4231: Identifiers and Test Vectors for HMAC-SHA-224, HMAC-SHA-256, HMAC-SHA-384, and HMAC-SHA-512",
+    "section": "4.7 Test Case 6",
+    "url": "https://www.rfc-editor.org/rfc/rfc4231",
+    "retrieved": "2026-12-13"
+  },
+  "secret": {
+    "encoding": "hex",
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "body": {
+    "encoding": "utf8",
+    "value": "Test Using Larger Than Block-Size Key - Hash Key First"
+  },
+  "expectedHex": {
+    "sha256": "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
+    "sha512": "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"
+  },
+  "expected": "valid",
+  "notes": "A 131-byte key, longer than the HMAC block size, so it also meets HookR's 32-byte minimum. Use it for the hex and base64 encodings with a {body} template."
+}
