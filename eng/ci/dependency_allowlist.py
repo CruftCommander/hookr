@@ -36,9 +36,14 @@ def load_allowlist(path: Path) -> list[str]:
     return entries
 
 
+_ENTRY = re.compile(r"^(?P<name>[a-z0-9_.*-]+)\s*(?:<\s*(?P<cap>\d+))?$")
+
+
 def _split(entry: str) -> tuple[str, int | None]:
-    name, _, cap = entry.partition(" <")
-    return name.strip(), int(cap) if cap else None
+    m = _ENTRY.match(entry)
+    if not m:
+        raise ValueError(f"bad allowlist entry {entry!r}: use 'Package.Id' or 'Package.Id <MAJOR'")
+    return m.group("name"), int(m.group("cap")) if m.group("cap") else None
 
 
 def _matching(package: str, allowlist: list[str]) -> list[tuple[str, int | None]]:
@@ -55,9 +60,9 @@ def allowed(package: str, allowlist: list[str]) -> bool:
     return bool(_matching(package, allowlist))
 
 
-def _major(v: str) -> int | None:
+def _major(v: str) -> int:
     m = re.match(r"\s*(\d+)", v)
-    return int(m.group(1)) if m else None
+    return int(m.group(1)) if m else -1
 
 
 def cap_violation(package: str, version: str | None, allowlist: list[str]) -> str | None:
@@ -78,13 +83,13 @@ def cap_violation(package: str, version: str | None, allowlist: list[str]) -> st
             return msg + " (open-ended range)"
         major = _major(upper)
         exclusive = v.endswith(")")
-        if major is None or major > cap:
+        if major < 0 or major > cap:
             return msg
         if major == cap and not (exclusive and re.fullmatch(rf"{cap}(\.0)*", upper)):
             return msg
         return None
     major = _major(v)
-    return msg if major is None or major >= cap else None
+    return msg if major < 0 or major >= cap else None
 
 
 def _local(tag: str) -> str:
@@ -112,6 +117,18 @@ def collect(root: Path) -> tuple[dict[str, str], list[str], dict[str, str]]:
                 found.setdefault(el.get("Include"), rel)
                 if el.get("Version") or el.get("VersionOverride"):
                     violations.append(f"{rel}: {el.get('Include')} sets its own version; put it in Directory.Packages.props")
+    # Resolved versions from lock files, so a capped package pulled in transitively is checked too.
+    for lock in root.rglob("packages.lock.json"):
+        if SKIP_DIRS & set(lock.relative_to(root).parts):
+            continue
+        for tfm in json.loads(lock.read_text(encoding="utf-8")).get("dependencies", {}).values():
+            for name, info in tfm.items():
+                if info.get("type") == "Project" or not info.get("resolved"):
+                    continue
+                key = f"{name}@lock"
+                prev = versions.get(key)
+                if prev is None or _major(info["resolved"]) > _major(prev):
+                    versions[key] = info["resolved"]
     tools = root / ".config" / "dotnet-tools.json"
     if tools.exists():
         for name in json.loads(tools.read_text(encoding="utf-8")).get("tools", {}):
@@ -121,10 +138,18 @@ def collect(root: Path) -> tuple[dict[str, str], list[str], dict[str, str]]:
 
 def main(argv: list[str]) -> int:
     root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parents[2]
-    allow = load_allowlist(root / "eng" / "dependency-allowlist.txt")
+    try:
+        allow = load_allowlist(root / "eng" / "dependency-allowlist.txt")
+        for entry in allow:
+            _split(entry)
+    except ValueError as exc:
+        print(f"::error::{exc}")
+        return 1
     found, violations, versions = collect(root)
     bad = [f"{pkg} (in {where}) is not on eng/dependency-allowlist.txt" for pkg, where in sorted(found.items()) if not allowed(pkg, allow)]
     bad += [v for v in (cap_violation(pkg, versions.get(pkg), allow) for pkg in sorted(found)) if v]
+    locked = {k[:-len("@lock")]: v for k, v in versions.items() if k.endswith("@lock")}
+    bad += [f"{v} (resolved in a packages.lock.json)" for v in (cap_violation(pkg, ver, allow) for pkg, ver in sorted(locked.items())) if v]
     for msg in violations + bad:
         print(f"::error::{msg}")
     print(f"{len(found)} packages and tools checked, {len(bad)} not allowed, {len(violations)} central-version violations")

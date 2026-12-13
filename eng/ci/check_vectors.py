@@ -103,6 +103,8 @@ def check_metadata(fx: dict) -> None:
             raise ValueError(f"source.{key} is required")
     if not fx["source"]["url"].startswith("https://"):
         raise ValueError("source.url must be an https URL")
+    if fx["expected"] != "valid":
+        raise ValueError('expected must be "valid": fixtures hold published valid signatures only; build negative cases in the test code')
     if fx["kind"] == "derived" and "derivedFrom" not in fx:
         raise ValueError("a derived fixture must say what official value it is derived from")
 
@@ -116,15 +118,16 @@ def main(argv: list[str]) -> int:
         return 1
     failed, ids = 0, set()
     for path in fixtures:
-        fx = json.loads(path.read_text(encoding="utf-8"))
+        fx: dict = {}
         try:
+            fx = json.loads(path.read_text(encoding="utf-8"))
             check_metadata(fx)
             if fx["id"] in ids:
                 raise ValueError("duplicate id")
             ids.add(fx["id"])
             check_signature(fx, path.parent)
             print(f"ok    {fx['id']:<45} {fx['kind']:<8} {fx['source']['url']}")
-        except (ValueError, KeyError, StopIteration, OSError) as exc:
+        except (ValueError, KeyError, StopIteration, OSError) as exc:  # json.JSONDecodeError is a ValueError
             failed += 1
             print(f"::error file={path}::{fx.get('id', path.name)}: {exc}")
     print(f"{len(fixtures) - failed} of {len(fixtures)} fixtures verified")

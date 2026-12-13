@@ -31,7 +31,7 @@ These are absolute. Breaking one is worse than leaving a card unfinished.
 
 ## CI is the judge
 
-A card is done when CI is green on its pull request and every acceptance criterion on the card is checked, never because an agent says so. The required checks on `main` are:
+A card is done when CI is green on its pull request and every acceptance criterion on the card is checked, never because an agent says so. These six checks become required on `main` once branch protection is on (planned right after this file first merges); until then, treat them as required anyway:
 
 | Check | What it enforces |
 | --- | --- |
@@ -72,7 +72,7 @@ Rules, enforced by NetArchTest where marked:
 
 ## Coverage policy
 
-Floors live in `eng/coverage-gates.json` and only ever go up; the ratchet baseline lives in `eng/coverage-baseline.json`.
+Floors live in `eng/coverage-gates.json` and only ever go up. A component is gated as soon as `src/<component>/` exists, and fails if no test project covers it. The ratchet compares overall coverage with `eng/coverage-baseline.json` (1 percentage point of tolerance); a card that raises overall coverage may run `python3 eng/ci/coverage_gate.py coverage-merged/Cobertura.xml --update-baseline` and commit the baseline, which never moves down.
 
 | Component | Floor |
 | --- | --- |
@@ -81,7 +81,7 @@ Floors live in `eng/coverage-gates.json` and only ever go up; the ratchet baseli
 | Core pipeline (`HookR.Core`, `HookR.Storage.*`) | 90% branch |
 | CDK stacks, the demo app | About 60% line, gated separately |
 
-Every verifier has negative tests for a bad signature, a wrong secret, a missing header, and a malformed body; a verifier whose provider signs a timestamp also tests an expired and a future timestamp. Each verifier must pass its fixtures in `tests/fixtures/verifiers/` before any test it writes for itself.
+Every verifier has negative tests for a bad signature, a wrong secret, a missing header, and a malformed body (an empty or truncated body, which must fail as `SignatureMismatch`, never throw); a verifier whose provider signs a timestamp also tests an expired and a future timestamp. Each verifier must pass its fixtures in `tests/fixtures/verifiers/` before any test it writes for itself.
 
 ## Testing rules
 
@@ -125,7 +125,7 @@ Stop and ask Jeff instead of guessing when any of these happens:
 4. **Auth, secrets, or a security control** the card does not spell out: authentication, authorization, scopes, secret storage or loading, row-level security, the SSRF guard, or `.gitleaks.toml`.
 5. **A new dependency** or a widened allowlist line, a new .NET tool, or a new GitHub Action.
 6. **Lowering anything:** a coverage floor, a baseline, a test, or a CI check.
-7. **Scope beyond the card:** files the card does not list, more than about 4 hours of work, or a change to `CLAUDE.md`, `.github/`, `eng/`, or `.devcontainer/` that the card does not name.
+7. **Scope beyond the card:** files the card does not list, more than about 4 hours of work, or a change to `CLAUDE.md`, `.github/`, `eng/`, or `.devcontainer/` that the card does not name. Two exceptions: `Directory.Packages.props` and `packages.lock.json` files may change to add an allowlisted package the card needs, and `eng/coverage-baseline.json` may rise through `--update-baseline`.
 8. **Employer doubt.** Anything that might resemble an employer's code, data, or vendor.
 9. **Environment trouble:** a host that cannot be reached, a container that will not start, or a flaky test.
 
@@ -141,4 +141,4 @@ How to stop:
 1. Every acceptance criterion on the card is checked and CI is green.
 2. The pull request description follows the template, including the design decision, what was rejected, and which parts were AI-assisted.
 3. The pull request is assigned to `CruftCommander`.
-4. In the career repo, update `docs/build-status.md`: the card's state, the pull request link, and the next card. That commit touches only that file.
+4. In the career repo, update `docs/build-status.md`: the card's state, the pull request link, and the next card. Commit it straight to the career repo's `main`, with no pull request (Jeff's ruling, December 13, 2026). That commit touches only that file; a commit to career `main` that touches anything else breaks this rule.

@@ -130,7 +130,7 @@ jobs:
         if: steps.sln.outputs.present == 'true'
         run: |
           dotnet tool restore
-          dotnet tool run reportgenerator -reports:"coverage-raw/**/coverage.cobertura.xml" -targetdir:coverage-merged -reporttypes:"Cobertura;MarkdownSummaryGithub"
+          dotnet tool run reportgenerator -reports:"coverage-raw/*.cobertura.xml;coverage-raw/**/*.cobertura.xml" -targetdir:coverage-merged -reporttypes:"Cobertura;MarkdownSummaryGithub"
           cat coverage-merged/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
       - name: Enforce gates and ratchet
         if: steps.sln.outputs.present == 'true'
@@ -152,6 +152,9 @@ jobs:
         if: steps.sln.outputs.present == 'true'
         with:
           global-json-file: global.json
+      - name: Restore (locked)
+        if: steps.sln.outputs.present == 'true'
+        run: dotnet restore ${{ env.ARCH_TESTS }} --locked-mode
       - name: Layer and dependency-injection rules (NetArchTest)
         if: steps.sln.outputs.present == 'true'
-        run: dotnet test ${{ env.ARCH_TESTS }} -c Release
+        run: dotnet test ${{ env.ARCH_TESTS }} -c Release --no-restore

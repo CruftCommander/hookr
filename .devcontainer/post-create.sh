@@ -22,7 +22,7 @@ fi
 
 if [ -f HookR.slnx ]; then
   dotnet tool restore
-  dotnet restore HookR.slnx
+  dotnet restore HookR.slnx --locked-mode
 fi
 
 echo "Ready. See CLAUDE.md, section Commands."

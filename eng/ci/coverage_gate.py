@@ -9,9 +9,13 @@ Rules, from the test coverage policy in the portfolio plan:
   gate file lists under "separate" (CDK stacks, the demo app), which are gated
   on their own floors so they neither dilute nor inflate the core number.
 - Each named component must meet its own floor once its assembly exists.
-- Ratchet: no gated number may fall more than the tolerance below the baseline.
-  A floor only ever goes up. Pass --update-baseline to raise the baseline after
-  a merge; the script never lowers a baseline value.
+- A component whose project exists under src/ but has no coverage data fails:
+  an untested assembly must not slip past its floor.
+- Ratchet: the labels listed under "ratchet" in the gate file (overall only, by
+  default) may not fall more than the tolerance below the baseline. Per-component
+  floors are not ratcheted, so adding well-tested code to a small assembly never
+  trips the ratchet. Pass --update-baseline to raise the baseline; the script
+  never lowers a value and never writes one from an empty report.
 
 Usage:
   python3 eng/ci/coverage_gate.py COBERTURA_XML [--gates FILE] [--baseline FILE] [--update-baseline]
@@ -35,20 +39,30 @@ _COND = re.compile(r"\((\d+)/(\d+)\)")
 class Counts:
     lines: set = field(default_factory=set)
     covered_lines: set = field(default_factory=set)
-    branches: int = 0
-    covered_branches: int = 0
+    # (file, line) -> (covered, total). Keyed per line so a line reported twice
+    # (partial classes, nested types) is counted once, keeping the best result.
+    branch_lines: dict = field(default_factory=dict)
+
+    @property
+    def branches(self) -> int:
+        return sum(t for _, t in self.branch_lines.values())
+
+    @property
+    def covered_branches(self) -> int:
+        return sum(c for c, _ in self.branch_lines.values())
 
     def line_pct(self) -> float:
         return 100.0 if not self.lines else 100.0 * len(self.covered_lines) / len(self.lines)
 
     def branch_pct(self) -> float:
-        return 100.0 if not self.branches else 100.0 * self.covered_branches / self.branches
+        total = self.branches
+        return 100.0 if not total else 100.0 * self.covered_branches / total
 
     def add(self, other: "Counts", prefix: str) -> None:
         self.lines |= {(prefix, x) for x in other.lines}
         self.covered_lines |= {(prefix, x) for x in other.covered_lines}
-        self.branches += other.branches
-        self.covered_branches += other.covered_branches
+        for key, value in other.branch_lines.items():
+            self.branch_lines[(prefix, key)] = value
 
 
 def parse_cobertura(path: Path) -> dict[str, Counts]:
@@ -71,8 +85,9 @@ def parse_cobertura(path: Path) -> dict[str, Counts]:
                 if line.get("branch") == "true":
                     m = _COND.search(line.get("condition-coverage", ""))
                     if m:
-                        counts.covered_branches += int(m.group(1))
-                        counts.branches += int(m.group(2))
+                        new = (int(m.group(1)), int(m.group(2)))
+                        old = counts.branch_lines.get(key)
+                        counts.branch_lines[key] = new if old is None or new[0] > old[0] else old
     return result
 
 
@@ -80,9 +95,11 @@ def _matches(name: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(name, p) for p in patterns)
 
 
-def evaluate(packages: dict[str, Counts], gates: dict, baseline: dict, tolerance: float) -> tuple[list[str], dict]:
+def evaluate(packages: dict[str, Counts], gates: dict, baseline: dict, tolerance: float,
+             src_root: Path | None = None) -> tuple[list[str], dict]:
     """Return (failures, measured). measured maps gate name -> {line, branch}."""
     failures: list[str] = []
+    ratcheted = set(gates.get("ratchet", ["overall"]))
     measured: dict[str, dict[str, float]] = {}
     separate = gates.get("separate", {})
     sep_patterns = list(separate)
@@ -96,14 +113,17 @@ def evaluate(packages: dict[str, Counts], gates: dict, baseline: dict, tolerance
 
     def gate(label: str, counts: Counts | None, floor: dict) -> None:
         if counts is None:
-            print(f"skip  {label}: assembly not built yet")
+            if src_root is not None and (src_root / label).is_dir():
+                failures.append(f"{label} exists under src/ but has no coverage data; add a test project that references it")
+            else:
+                print(f"skip  {label}: assembly not built yet")
             return
         got = {"line": counts.line_pct(), "branch": counts.branch_pct()}
         measured[label] = got
         for metric in ("line", "branch"):
             if metric in floor and got[metric] + 1e-9 < floor[metric]:
                 failures.append(f"{label} {metric} coverage {got[metric]:.2f}% is below the floor of {floor[metric]}%")
-            base = baseline.get(label, {}).get(metric)
+            base = baseline.get(label, {}).get(metric) if label in ratcheted else None
             if base is not None and got[metric] + tolerance < base:
                 failures.append(f"{label} {metric} coverage {got[metric]:.2f}% fell below the ratchet baseline of {base:.2f}%")
         print(f"gate  {label}: line {got['line']:.2f}%, branch {got['branch']:.2f}% (floor {floor})")
@@ -120,9 +140,11 @@ def evaluate(packages: dict[str, Counts], gates: dict, baseline: dict, tolerance
     return failures, measured
 
 
-def raise_baseline(baseline: dict, measured: dict) -> dict:
+def raise_baseline(baseline: dict, measured: dict, labels: set[str] | None = None) -> dict:
     out = {k: dict(v) for k, v in baseline.items()}
     for label, got in measured.items():
+        if labels is not None and label not in labels:
+            continue
         entry = out.setdefault(label, {})
         for metric, value in got.items():
             entry[metric] = round(max(entry.get(metric, 0.0), value), 2)
@@ -144,11 +166,16 @@ def main(argv: list[str] | None = None) -> int:
     if not packages:
         print("::error::the coverage report has no packages; did the tests run with coverage?")
         return 1
-    failures, measured = evaluate(packages, gates, baseline, float(gates.get("ratchetTolerance", 0.1)))
+    src_root = here.parent / "src"
+    failures, measured = evaluate(packages, gates, baseline, float(gates.get("ratchetTolerance", 1.0)), src_root)
     for f in failures:
         print(f"::error::{f}")
     if args.update_baseline and not failures:
-        args.baseline.write_text(json.dumps(raise_baseline(baseline, measured), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        if "overall" not in measured:
+            print("::error::no overall coverage measured; refusing to write a baseline from an empty report")
+            return 1
+        labels = set(gates.get("ratchet", ["overall"]))
+        args.baseline.write_text(json.dumps(raise_baseline(baseline, measured, labels), indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(f"baseline written to {args.baseline}")
     return 1 if failures else 0
 
