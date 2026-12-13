@@ -1,0 +1,12 @@
+# Secret scanning config for gitleaks (pinned in .github/workflows/ci.yml and .devcontainer/post-create.sh).
+# Default rules, plus one narrow exception: the verifier test vectors are published example
+# secrets copied from provider docs and SDK tests, each with its source URL in the fixture.
+# Widening this allowlist is a stop rule for agents (see CLAUDE.md).
+title = "HookR gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Published provider test vectors (source URL recorded in each fixture)"
+paths = ['''^tests/fixtures/verifiers/''']

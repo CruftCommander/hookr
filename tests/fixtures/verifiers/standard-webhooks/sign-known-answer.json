@@ -1,0 +1,30 @@
+{
+  "id": "standard-webhooks-sign-known-answer",
+  "provider": "standard-webhooks",
+  "kind": "official",
+  "scheme": "standard-webhooks-v1",
+  "source": {
+    "publisher": "Standard Webhooks reference library (standard-webhooks/standard-webhooks)",
+    "title": "libraries/python/tests/test_webhooks.py",
+    "section": "test_sign_function",
+    "url": "https://github.com/standard-webhooks/standard-webhooks/blob/main/libraries/python/tests/test_webhooks.py",
+    "retrieved": "2026-12-13",
+    "why": "The spec (spec/standard-webhooks.md) gives no symmetric secret for its example; the reference library's known-answer test does."
+  },
+  "secret": {
+    "encoding": "standard-webhooks",
+    "value": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"
+  },
+  "body": {
+    "encoding": "utf8",
+    "value": "{\"test\": 2432232314}"
+  },
+  "headers": {
+    "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+    "webhook-timestamp": "1614265330",
+    "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+  },
+  "verifyAtUnix": 1614265330,
+  "expected": "valid",
+  "notes": "Signed content is {webhook-id}.{webhook-timestamp}.{body}; the key is the base64 decoding of the part after whsec_."
+}

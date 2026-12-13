@@ -1,0 +1,16 @@
+{
+  "$comment": "Coverage floors from the HookR test coverage policy. A floor only ever goes up; lowering one is a stop rule (see CLAUDE.md). A component is skipped until src/<component>/ exists, then gated. Only the labels under ratchet are compared with eng/coverage-baseline.json.",
+  "overall": { "line": 80, "branch": 70 },
+  "components": {
+    "HookR.Verifiers": { "line": 100, "branch": 100 },
+    "HookR.Core": { "branch": 90 },
+    "HookR.Storage.Postgres": { "branch": 90 },
+    "HookR.Storage.SqlServer": { "branch": 90 }
+  },
+  "separate": {
+    "HookR.Demo*": { "line": 60 },
+    "*.Cdk*": { "line": 60 }
+  },
+  "ratchet": ["overall"],
+  "ratchetTolerance": 1.0
+}

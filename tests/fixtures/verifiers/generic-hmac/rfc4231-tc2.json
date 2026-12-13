@@ -1,0 +1,27 @@
+{
+  "id": "generic-hmac-rfc4231-tc2",
+  "provider": "generic-hmac",
+  "kind": "official",
+  "scheme": "hmac-primitive",
+  "source": {
+    "publisher": "IETF",
+    "title": "RFC 4231: Identifiers and Test Vectors for HMAC-SHA-224, HMAC-SHA-256, HMAC-SHA-384, and HMAC-SHA-512",
+    "section": "4.3 Test Case 2",
+    "url": "https://www.rfc-editor.org/rfc/rfc4231",
+    "retrieved": "2026-12-13"
+  },
+  "secret": {
+    "encoding": "utf8",
+    "value": "Jefe"
+  },
+  "body": {
+    "encoding": "utf8",
+    "value": "what do ya want for nothing?"
+  },
+  "expectedHex": {
+    "sha256": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+    "sha512": "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737"
+  },
+  "expected": "valid",
+  "notes": "A 4-byte key. HookR's Generic HMAC must refuse it at startup (secrets under 32 bytes); use this vector only to test the HMAC primitive and that startup check."
+}

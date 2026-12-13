@@ -1,0 +1,57 @@
+# NuGet packages and .NET tools HookR may depend on. Checked in CI by eng/ci/dependency_allowlist.py.
+# One id per line; a trailing * allows a prefix. Adding or widening a line is a stop rule for agents:
+# open the pull request as a draft, name the package, the version, the license, and why, and wait for Jeff.
+
+# Test stack (plan: testing section)
+Microsoft.NET.Test.Sdk
+xunit.v3*
+xunit.runner.visualstudio
+Shouldly
+coverlet.collector
+Microsoft.Extensions.TimeProvider.Testing
+NetArchTest.Rules
+Testcontainers
+Testcontainers.PostgreSql
+Testcontainers.MsSql
+WireMock.Net
+Microsoft.AspNetCore.Mvc.Testing
+
+# First-party runtime
+Microsoft.Extensions.*
+Microsoft.AspNetCore.*
+Microsoft.EntityFrameworkCore.*
+Microsoft.Data.SqlClient
+
+# Resilience: per-attempt timeout (Jeff, December 13, 2026). Capped below 9, because Polly's
+# Open Source Maintenance Fee applies to its next major version.
+Polly.Core <9
+
+# Storage
+Npgsql
+Npgsql.EntityFrameworkCore.PostgreSQL
+
+# Observability
+OpenTelemetry
+OpenTelemetry.*
+
+# AWS sinks and secrets (M4c, M6)
+AWSSDK.Core
+AWSSDK.SQS
+AWSSDK.SimpleNotificationService
+AWSSDK.SecretsManager
+
+# CDK stack (M6)
+Amazon.CDK.Lib
+Constructs
+
+# Test projects only: an independent check that HookR's own envelope matches CloudEvents 1.0.
+# Decided by Jeff on December 13, 2026. No src/ project may reference it (architecture test, card M3c-03).
+CloudNative.CloudEvents
+CloudNative.CloudEvents.*
+
+# .NET tools
+dotnet-reportgenerator-globaltool
+
+# Not yet allowed, each waits on a decision by Jeff:
+# Microsoft.Playwright: arrives with M7d.
+# dotnet-stryker: arrives with M20 (v0.2.0).
