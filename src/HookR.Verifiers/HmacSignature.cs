@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
+using HookR.Core.Verification;
 
 namespace HookR.Verifiers;
 
@@ -112,6 +113,52 @@ public static class HmacSignature
 
         digest = buffer[..written];
         return true;
+    }
+
+    /// <summary>
+    /// Tries each usable secret in order against the decoded <paramref name="signatures"/>, where the signed content
+    /// is <paramref name="prefix"/> followed by <paramref name="body"/>. This is the one place the rotation rules live:
+    /// a secret that has expired at <paramref name="now"/> is skipped; the first secret that produces any of the
+    /// signatures wins and its index is reported; when no secret is usable the result is
+    /// <see cref="VerificationFailure.NoUsableSecret"/>, otherwise <see cref="VerificationFailure.SignatureMismatch"/>.
+    /// </summary>
+    /// <param name="secrets">The source's secrets, in the order to try them.</param>
+    /// <param name="now">The current time, from the verifier's <see cref="TimeProvider"/>.</param>
+    /// <param name="algorithm">The hash function.</param>
+    /// <param name="prefix">The bytes signed before the body; empty for schemes that sign the body alone.</param>
+    /// <param name="body">The raw request body.</param>
+    /// <param name="signatures">The decoded signatures from the request; a match with any one is enough.</param>
+    /// <param name="signedAt">The provider's signed timestamp, carried onto the result; null when the scheme signs none.</param>
+    public static VerificationResult MatchSecret(
+        IReadOnlyList<SigningSecret> secrets,
+        DateTimeOffset now,
+        HmacAlgorithm algorithm,
+        ReadOnlySpan<byte> prefix,
+        ReadOnlySpan<byte> body,
+        IReadOnlyList<byte[]> signatures,
+        DateTimeOffset? signedAt = null)
+    {
+        var anyUsable = false;
+        for (var i = 0; i < secrets.Count; i++)
+        {
+            if (!secrets[i].IsUsableAt(now))
+            {
+                continue;
+            }
+
+            anyUsable = true;
+            var expected = Compute(algorithm, secrets[i].Key.Span, prefix, body);
+            foreach (var signature in signatures)
+            {
+                if (FixedTimeEquals(expected, signature))
+                {
+                    return VerificationResult.Valid(i, signedAt);
+                }
+            }
+        }
+
+        return VerificationResult.Failed(
+            anyUsable ? VerificationFailure.SignatureMismatch : VerificationFailure.NoUsableSecret, signedAt);
     }
 
     private static HashAlgorithmName HashAlgorithm(HmacAlgorithm algorithm) => algorithm switch

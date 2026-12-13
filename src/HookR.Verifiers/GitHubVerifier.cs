@@ -30,23 +30,7 @@ public sealed class GitHubVerifier(TimeProvider timeProvider) : IWebhookVerifier
             return VerificationResult.Failed(VerificationFailure.MalformedSignature);
         }
 
-        var now = timeProvider.GetUtcNow();
-        var anyUsable = false;
-        for (var i = 0; i < secrets.Count; i++)
-        {
-            if (!secrets[i].IsUsableAt(now))
-            {
-                continue;
-            }
-
-            anyUsable = true;
-            var expected = HmacSignature.Compute(HmacAlgorithm.Sha256, secrets[i].Key.Span, request.Body.Span);
-            if (HmacSignature.FixedTimeEquals(expected, signature))
-            {
-                return VerificationResult.Valid(i);
-            }
-        }
-
-        return VerificationResult.Failed(anyUsable ? VerificationFailure.SignatureMismatch : VerificationFailure.NoUsableSecret);
+        return HmacSignature.MatchSecret(
+            secrets, timeProvider.GetUtcNow(), HmacAlgorithm.Sha256, [], request.Body.Span, [signature]);
     }
 }
