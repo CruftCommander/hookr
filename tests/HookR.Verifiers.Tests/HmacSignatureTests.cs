@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using HookR.Core.Verification;
 using HookR.Verifiers.Tests.Fixtures;
 using Shouldly;
 
@@ -111,4 +112,40 @@ public class HmacSignatureTests
         HmacSignature.TryDecodeBase64(text, 32, out var digest).ShouldBeFalse();
         digest.ShouldBeEmpty();
     }
+
+    [Fact]
+    public void MatchSecret_returns_the_index_of_the_first_usable_secret_that_matches()
+    {
+        var fixture = VerifierFixture.Load("generic-hmac-rfc4231-tc6");
+        var signature = Convert.FromHexString(fixture.ExpectedHex["sha256"]);
+        var now = DateTimeOffset.UnixEpoch;
+        IReadOnlyList<SigningSecret> secrets =
+        [
+            new(fixture.Secret, now),          // expired: skipped even though it matches
+            new(new byte[] { 1, 2, 3 }, null), // usable, does not match
+            new(fixture.Secret, null),         // usable, matches
+        ];
+
+        var result = HmacSignature.MatchSecret(secrets, now, HmacAlgorithm.Sha256, [], fixture.Body, [[0], signature]);
+
+        result.ShouldBe(VerificationResult.Valid(2));
+    }
+
+    [Fact]
+    public void MatchSecret_returns_SignatureMismatch_with_the_signed_time_when_no_usable_secret_matches()
+    {
+        var signedAt = DateTimeOffset.FromUnixTimeSeconds(1);
+
+        var result = HmacSignature.MatchSecret(
+            [new SigningSecret(new byte[] { 1 }, null)], DateTimeOffset.UnixEpoch, HmacAlgorithm.Sha256, [], [], [[0]], signedAt);
+
+        result.ShouldBe(VerificationResult.Failed(VerificationFailure.SignatureMismatch, signedAt));
+    }
+
+    [Fact]
+    public void MatchSecret_returns_NoUsableSecret_when_every_secret_has_expired() =>
+        HmacSignature.MatchSecret(
+                [new SigningSecret(new byte[] { 1 }, DateTimeOffset.UnixEpoch)],
+                DateTimeOffset.UnixEpoch, HmacAlgorithm.Sha256, [], [], [[0]])
+            .Failure.ShouldBe(VerificationFailure.NoUsableSecret);
 }
