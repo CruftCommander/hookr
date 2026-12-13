@@ -6,6 +6,11 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
+  <ItemGroup Label="Runtime">
+    <!-- 10.0.x, the line .NET 10 ships, so the HookR.Verifiers package never forces a host onto a newer Options. -->
+    <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.16" />
+  </ItemGroup>
+
   <ItemGroup Label="Test stack">
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
