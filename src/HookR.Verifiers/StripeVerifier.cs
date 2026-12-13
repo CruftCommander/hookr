@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 using HookR.Core.Verification;
 
@@ -16,8 +15,6 @@ public sealed class StripeVerifier : IWebhookVerifier
 {
     private const string SignatureHeader = "Stripe-Signature";
 
-    private static readonly long MaxUnixSeconds = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
-
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _tolerance;
 
@@ -29,7 +26,7 @@ public sealed class StripeVerifier : IWebhookVerifier
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.Tolerance, TimeSpan.Zero, nameof(options));
+        SignedTimestamp.ThrowIfNotPositive(options.Tolerance, nameof(options));
 
         _timeProvider = timeProvider;
         _tolerance = options.Tolerance;
@@ -73,8 +70,7 @@ public sealed class StripeVerifier : IWebhookVerifier
             return VerificationResult.Failed(VerificationFailure.MissingTimestamp);
         }
 
-        if (!long.TryParse(timestamp, NumberStyles.None, CultureInfo.InvariantCulture, out var unixSeconds)
-            || unixSeconds > MaxUnixSeconds)
+        if (!SignedTimestamp.TryParseUnixSeconds(timestamp, out var signedAt))
         {
             return VerificationResult.Failed(VerificationFailure.MalformedTimestamp);
         }
@@ -99,18 +95,10 @@ public sealed class StripeVerifier : IWebhookVerifier
             return VerificationResult.Failed(VerificationFailure.MalformedSignature);
         }
 
-        var signedAt = DateTimeOffset.FromUnixTimeSeconds(unixSeconds);
         var now = _timeProvider.GetUtcNow();
         var prefix = Encoding.ASCII.GetBytes(timestamp + ".");
         var result = HmacSignature.MatchSecret(
             secrets, now, HmacAlgorithm.Sha256, prefix, request.Body.Span, signatures, signedAt);
-        if (!result.IsValid)
-        {
-            return result;
-        }
-
-        return (now - signedAt).Duration() > _tolerance
-            ? VerificationResult.Failed(VerificationFailure.TimestampOutsideTolerance, signedAt)
-            : result;
+        return SignedTimestamp.ApplyTolerance(result, now, _tolerance);
     }
 }
