@@ -108,6 +108,20 @@ class DependencyAllowlistTests(unittest.TestCase):
         root = self.make_repo("<Project/>", '<Project><ItemGroup><PackageReference Include="Shouldly" Version="4.3.0" /></ItemGroup></Project>')
         self.assertEqual(1, dependency_allowlist.main(["x", str(root)]))
 
+    def test_major_cap(self):
+        allow = ["polly.core <9"]
+        self.assertTrue(dependency_allowlist.allowed("Polly.Core", allow))
+        self.assertIsNone(dependency_allowlist.cap_violation("Polly.Core", "8.6.4", allow))
+        self.assertIsNone(dependency_allowlist.cap_violation("Polly.Core", "[8.6.0,9.0)", allow))
+        self.assertIsNotNone(dependency_allowlist.cap_violation("Polly.Core", "9.0.0", allow))
+        self.assertIsNotNone(dependency_allowlist.cap_violation("Polly.Core", "[8.6.0,)", allow))
+        self.assertIsNotNone(dependency_allowlist.cap_violation("Polly.Core", "[8.6.0,9.0]", allow))
+        self.assertIsNotNone(dependency_allowlist.cap_violation("Polly.Core", "[8.6.0,10.0)", allow))
+
+    def test_capped_package_over_cap_fails_the_repo_check(self):
+        root = self.make_repo('<Project><ItemGroup><PackageVersion Include="Polly.Core" Version="9.0.1" /></ItemGroup></Project>', allow="Polly.Core <9\n")
+        self.assertEqual(1, dependency_allowlist.main(["x", str(root)]))
+
     def test_repo_passes(self):
         self.assertEqual(0, dependency_allowlist.main(["x", str(REPO)]))
 
