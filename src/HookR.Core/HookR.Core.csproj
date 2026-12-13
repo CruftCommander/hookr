@@ -4,4 +4,9 @@
     <RootNamespace>HookR.Core</RootNamespace>
   </PropertyGroup>
 
+  <!-- SCRATCH (M1-01 acceptance): breaks the architecture rule on purpose; reverted in the next commit. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
 </Project>
