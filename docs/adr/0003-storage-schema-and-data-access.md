@@ -14,7 +14,7 @@ Both providers use EF Core 10: `Npgsql.EntityFrameworkCore.PostgreSQL` and `Micr
 
 - **Why EF Core.** The plan's SQL Server row-level security design sets `SESSION_CONTEXT` from an EF Core connection interceptor every time a connection opens. Migrations (decision 3) come from the same model, so one model drives both providers.
 - **Raw SQL where EF cannot express the query.** The claim needs `FOR UPDATE SKIP LOCKED` on PostgreSQL and `WITH (UPDLOCK, READPAST, ROWLOCK)` on SQL Server, and the bulkhead first locks the destination's `destination_health` row. Each provider's store writes that query by hand with `FromSql` or `ExecuteSql`, with parameters only, never string concatenation. The fenced completion is also one statement per provider: `UPDATE ... WHERE id = @id AND claim_token = @token`, followed by a check of the affected row count.
-- **Tenant on every transaction.** Every query, reads included, runs in a transaction that first sets the tenant: `SET LOCAL app.tenant_id` on PostgreSQL, and `sp_set_session_context` (not read-only) from the interceptor on SQL Server. Each store gets the tenant from `ITenantDatabaseResolver`. The tenant id is never a parameter a caller passes in, so a caller cannot write a row for another tenant.
+- **Tenant on every transaction.** Every query, reads included, runs in a transaction that first sets the tenant: `set_config('hookr.tenant_id', ..., true)` (the function form of `SET LOCAL`) on PostgreSQL, and `sp_set_session_context` (not read-only) from the interceptor on SQL Server. Each store gets the tenant from `ITenantDatabaseResolver`. The tenant id is never a parameter a caller passes in, so a caller cannot write a row for another tenant.
 
 Rejected:
 
@@ -37,7 +37,7 @@ v0.1.0 creates three tables. They are listed here with their purpose, and [`docs
 These decisions hold across the tables:
 
 - **Ids are version 7 GUIDs**, made in the application with `Guid.CreateVersion7()`. They are time-ordered, so PostgreSQL B-tree inserts stay at the right edge. SQL Server orders `uniqueidentifier` by its last bytes, so the primary key there is nonclustered, and the table clusters on `(tenant_id, received_at)` for the inbox and `(tenant_id, created_at)` for the outbox.
-- **The tenant id is `text`/`nvarchar(64)`**, for example `default`, and leads every index. That way each index is already partitioned by tenant, and the row-level security predicate is a prefix match.
+- **The tenant id is `varchar(64)`/`nvarchar(64)`**, for example `default`, and leads every index. That way each index is already partitioned by tenant, and the row-level security predicate is a prefix match.
 - **Time is stored as `timestamptz` / `datetimeoffset(6)` in UTC.** Every lease, next-attempt, and maximum-age comparison uses the database clock (decision 4).
 - **The delivery state is stored by name**, in `varchar(16)` with a `CHECK` constraint listing the seven states. Adding a state is an expand step (widen the check) that never renumbers stored rows.
 - **Deduplication** uses a unique index on `(tenant_id, source, dedup_key)` in `inbox_events`. A second insert fails on it, and the store reports `Duplicate` and writes nothing. When a source opts into the body-hash fallback, its `dedup_key` is `sha256:` followed by the lowercase hex hash, and `body_sha256` is stored for every event either way.
