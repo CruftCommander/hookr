@@ -64,7 +64,7 @@ The `Valid` and `Failed` factories and `SigningSecret.IsUsableAt` are additions 
 
 ## Status
 
-Proposed. Becomes Accepted when Jeff merges the pull request for card M2-01.
+Accepted. Jeff merged the pull request for card M2-01 (hookr PR 6) on December 13, 2026.
 
 ## Consequences
 
