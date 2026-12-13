@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HookR.Core/HookR.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HookR.ArchitectureTests/HookR.ArchitectureTests.csproj" />
+    <Project Path="tests/HookR.Core.Tests/HookR.Core.Tests.csproj" />
+  </Folder>
+</Solution>
