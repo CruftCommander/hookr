@@ -13,4 +13,5 @@ HookR records each significant design decision as an ADR in this folder, in the 
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
-| [0002](0002-verifier-contract.md) | Verifier contract | Proposed |
+| [0002](0002-verifier-contract.md) | Verifier contract | Accepted |
+| [0003](0003-storage-schema-and-data-access.md) | Storage schema and data access | Accepted |

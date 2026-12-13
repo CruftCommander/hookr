@@ -1,0 +1,168 @@
+# Database schema
+
+This page describes HookR's tables on both supported databases. [ADR 0003](adr/0003-storage-schema-and-data-access.md) records why the schema looks like this and lists the questions it leaves open.
+
+Conventions:
+
+- Every table has a `tenant_id`, and every index starts with it.
+- Row-level security filters on `tenant_id`, for reads and for writes. PostgreSQL enforces it in v0.1.0; SQL Server enforces it in v0.2.0.
+- Times are UTC.
+- Ids are version 7 GUIDs made by the application.
+- Changes are expand and contract only: a column is added in one release and removed in a later one.
+
+## `inbox_events`
+
+One row per accepted webhook. Written once at ingest and never updated in v0.1.0.
+
+| Column | PostgreSQL | SQL Server | Null | Purpose |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | `uniqueidentifier` | No | Primary key; also the CloudEvents `id` and the idempotency key of the event's deliveries |
+| `tenant_id` | `text` (max 64) | `nvarchar(64)` | No | Tenant; set from `ITenantDatabaseResolver`, filtered by row-level security |
+| `source` | `text` (max 100) | `nvarchar(100)` | No | Configured source name from `POST /hooks/{source}`; also the CloudEvents `source` suffix |
+| `dedup_key` | `text` (max 200) | `nvarchar(200)` | No | Provider event id (for example `X-GitHub-Delivery`), or `sha256:` and the body hash for a source that opts into the fallback |
+| `body_sha256` | `bytea` (32 bytes) | `binary(32)` | No | SHA-256 of the raw body, stored for every event |
+| `received_at` | `timestamptz` | `datetimeoffset(6)` | No | When HookR accepted the request (application `TimeProvider`) |
+| `envelope_version` | `integer` | `int` | No | Envelope schema version the row was written with, so an old event still replays |
+| `ce_type` | `text` (max 200) | `nvarchar(200)` | No | CloudEvents `type`, matched by subscription event-type patterns |
+| `ce_subject` | `text` (max 500) | `nvarchar(500)` | Yes | CloudEvents `subject`, when the provider names one |
+| `ce_time` | `timestamptz` | `datetimeoffset(6)` | No | CloudEvents `time`: the provider's event time, or `received_at` when it sends none |
+| `ce_datacontenttype` | `text` (max 100) | `nvarchar(100)` | No | CloudEvents `datacontenttype`, the request's media type |
+| `ce_extensions` | `jsonb` | `nvarchar(max)` (JSON) | No | CloudEvents extension attributes, for example `traceparent`; `{}` when none |
+| `payload` | `bytea` | `varbinary(max)` | No | Raw request body, byte for byte; never transformed |
+
+Indexes:
+
+| Index | Columns | Kind |
+| --- | --- | --- |
+| Primary key | `id` | PostgreSQL: B-tree; SQL Server: nonclustered |
+| `ux_inbox_events_dedup` | `tenant_id`, `source`, `dedup_key` | Unique; a duplicate insert fails here and the store returns `Duplicate` |
+| `ix_inbox_events_received` | `tenant_id`, `received_at` | SQL Server: the clustered index; serves the events search by time range |
+| `ix_inbox_events_type` | `tenant_id`, `source`, `ce_type`, `received_at` | Events search and replay by filter |
+
+## `outbox_deliveries`
+
+One row per event per matching subscription, plus one row per event per replay. This is the dispatcher's work queue.
+
+| Column | PostgreSQL | SQL Server | Null | Purpose |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | `uniqueidentifier` | No | Primary key |
+| `tenant_id` | `text` (max 64) | `nvarchar(64)` | No | Tenant; row-level security |
+| `inbox_event_id` | `uuid` | `uniqueidentifier` | No | The event delivered; foreign key to `inbox_events.id` |
+| `subscription_id` | `uuid` | `uniqueidentifier` | No | The subscription that matched; foreign key to `subscriptions.id` once M5 creates that table |
+| `state` | `varchar(16)` | `varchar(16)` | No | `Pending`, `Leased`, `Delivered`, `Retrying`, `DeadLettered`, `Cancelled`, or `Erased`; a `CHECK` constraint lists them |
+| `attempt_count` | `integer` | `int` | No | Attempts made; each claim adds one before the attempt runs |
+| `next_attempt_at` | `timestamptz` | `datetimeoffset(6)` | No | Earliest claim time (database clock); a `Retry-After` value or the backoff lands here |
+| `lease_expires_at` | `timestamptz` | `datetimeoffset(6)` | Yes | End of the current lease (database clock); null unless `Leased` |
+| `claim_token` | `uuid` | `uniqueidentifier` | Yes | Fencing token of the current claim; completion must present it. Cancellation replaces it so a running attempt cannot complete |
+| `idempotency_key` | `text` (max 200) | `nvarchar(200)` | No | Sent with every attempt: the event id at ingest and in a redeliver-mode replay, a derived key in a rebuild-mode replay |
+| `replay_id` | `uuid` | `uniqueidentifier` | Yes | The replay that created the row; null at ingest |
+| `created_at` | `timestamptz` | `datetimeoffset(6)` | No | When the row was written (database clock); the retry policy's maximum age counts from here |
+| `updated_at` | `timestamptz` | `datetimeoffset(6)` | No | Last state change (database clock); for the live board and support |
+| `last_error_code` | `varchar(64)` | `varchar(64)` | Yes | Short code of the last failure, such as `http_503` or `timeout`; never a response body |
+
+Indexes:
+
+| Index | Columns | Kind |
+| --- | --- | --- |
+| Primary key | `id` | PostgreSQL: B-tree; SQL Server: nonclustered |
+| `ix_outbox_deliveries_due` | `tenant_id`, `next_attempt_at` where `state` in (`Pending`, `Retrying`) | Partial (PostgreSQL) or filtered (SQL Server); the claim scans this |
+| `ix_outbox_deliveries_leased` | `tenant_id`, `lease_expires_at` where `state` = `Leased` | Partial or filtered; finds expired leases to reclaim and counts unexpired leases for the bulkhead |
+| `ix_outbox_deliveries_event` | `tenant_id`, `inbox_event_id` | One event's deliveries (`GET /api/v1/events/{id}`) |
+| `ix_outbox_deliveries_subscription_state` | `tenant_id`, `subscription_id`, `state` | Dead letters, cancellation on subscription delete, replay by subscription |
+| `ix_outbox_deliveries_created` | `tenant_id`, `created_at` | SQL Server: the clustered index |
+
+How the columns serve the request flow, the state machine, and fencing:
+
+- **Claim** (step 5): rows `Pending` or `Retrying` with `next_attempt_at <= now()`, or `Leased` with `lease_expires_at <= now()`, skipping locked rows. Each claimed row becomes `Leased`, with `lease_expires_at = now() + lease`, a new `claim_token`, and `attempt_count + 1`.
+- **Fencing**: completion updates `WHERE id = @id AND claim_token = @token`. An update of zero rows means the lease was lost, and the dispatcher discards its result.
+- **Retry timing** (step 6): `next_attempt_at = now() + delay`, where the delay is the backoff or `Retry-After`. Jitter on rows released when a circuit closes also lands here.
+- **Maximum age**: a row whose `created_at` is older than its subscription's maximum age dead-letters at its next check.
+- **Dead letter and requeue** (step 7): `DeadLettered` rows return to `Pending` with `attempt_count = 0`, keeping `idempotency_key`.
+- **Replay**: a new row with `replay_id` set and the same or a derived `idempotency_key`.
+
+## `card_data_rejections`
+
+One row per webhook refused because its body holds a card number. The payload is never stored, and neither are the matched digits.
+
+| Column | PostgreSQL | SQL Server | Null | Purpose |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | `uniqueidentifier` | No | Primary key |
+| `tenant_id` | `text` (max 64) | `nvarchar(64)` | No | Tenant; row-level security |
+| `source` | `text` (max 100) | `nvarchar(100)` | No | Configured source name |
+| `event_id` | `text` (max 200) | `nvarchar(200)` | Yes | Provider event id when the request carries one (ADR 0003, open question 2) |
+| `dedup_key` | `text` (max 200) | `nvarchar(200)` | No | The dedup key the event would have had, so the support team can find the provider's resend |
+| `matched_field_path` | `text` (max 500) | `nvarchar(500)` | No | JSON path of the first match, for example `$.order.note`; used to add a per-source exclusion for a false positive |
+| `reason_code` | `varchar(32)` | `varchar(32)` | No | Why it was refused, for example `card_number` |
+| `rejected_at` | `timestamptz` | `datetimeoffset(6)` | No | When HookR refused it (application `TimeProvider`) |
+
+Index: `ix_card_data_rejections_at` on `tenant_id`, `rejected_at`.
+
+## Tables later cards create
+
+These tables are designed now so the claim query has a known shape. Each arrives with the card that first uses it, through its own expand migration, and that card settles the open questions noted below.
+
+### `destination_health` (M4)
+
+One row per destination: the circuit breaker (plan, Request flow, step 6) and the bulkhead (Patterns, item 2).
+
+| Column | PostgreSQL | SQL Server | Null | Purpose |
+| --- | --- | --- | --- | --- |
+| `tenant_id` | `text` (max 64) | `nvarchar(64)` | No | Tenant; part of the primary key |
+| `destination_key` | `text` (max 500) | `nvarchar(500)` | No | What identifies a destination (ADR 0003, open question 3); part of the primary key |
+| `circuit_state` | `varchar(16)` | `varchar(16)` | No | `Closed`, `Open`, or `HalfOpen` |
+| `open_until` | `timestamptz` | `datetimeoffset(6)` | Yes | When an open circuit may admit a probe (database clock) |
+| `generation` | `bigint` | `bigint` | No | Increments on every state change; an outcome counts only if it carries the current generation |
+| `probe_lease_expires_at` | `timestamptz` | `datetimeoffset(6)` | Yes | The half-open probe's lease; other dispatchers skip the destination until it ends or reports |
+| `window_started_at` | `timestamptz` | `datetimeoffset(6)` | No | Start of the current outcome window |
+| `window_successes` | `integer` | `int` | No | Successes in the window |
+| `window_failures` | `integer` | `int` | No | Failures in the window |
+| `max_concurrency` | `integer` | `int` | Yes | The bulkhead cap; null means the configured default (ADR 0003, open question 4) |
+
+The claim locks this row first (`FOR UPDATE`, or `UPDLOCK` without `READPAST`), so claims for one destination are serialized and the cap holds across instances.
+
+### `subscriptions` (M5)
+
+| Column | PostgreSQL | SQL Server | Null | Purpose |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | `uniqueidentifier` | No | Primary key |
+| `tenant_id` | `text` (max 64) | `nvarchar(64)` | No | Tenant; row-level security |
+| `source` | `text` (max 100) | `nvarchar(100)` | No | The source it listens to |
+| `event_type_patterns` | `jsonb` | `nvarchar(max)` (JSON) | No | Patterns such as `pull_request.*` |
+| `attribute_filter` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Optional filter on CloudEvents attributes |
+| `destination` | `jsonb` | `nvarchar(max)` (JSON) | No | Sink kind and settings (URL, queue ARN); read at each attempt, so a change applies to the next attempt |
+| `destination_key` | `text` (max 500) | `nvarchar(500)` | No | Links to `destination_health` |
+| `max_attempts` | `integer` | `int` | No | Retry policy: attempts before dead-lettering |
+| `max_age` | `interval` | `bigint` (seconds) | No | Retry policy: default 24 hours |
+| `paused` | `boolean` | `bit` | No | Paused rows stay unclaimed without spending attempts |
+| `deleted_at` | `timestamptz` | `datetimeoffset(6)` | Yes | Soft delete; its pending and leased rows move to `Cancelled` |
+| `created_at`, `updated_at` | `timestamptz` | `datetimeoffset(6)` | No | Audit |
+
+The outbound signing secret for `rotate-secret` is not designed here. How it is stored is a security control, decided with M5 (ADR 0003, open question 6).
+
+## Diagram
+
+```mermaid
+erDiagram
+    inbox_events ||--o{ outbox_deliveries : "delivered as"
+    subscriptions ||--o{ outbox_deliveries : "matched by (FK from M5)"
+    subscriptions }o--|| destination_health : "sends to"
+    inbox_events {
+        uuid id PK
+        text tenant_id
+        text source
+        text dedup_key
+        bytea payload
+    }
+    outbox_deliveries {
+        uuid id PK
+        uuid inbox_event_id FK
+        uuid subscription_id
+        varchar state
+        uuid claim_token
+    }
+    card_data_rejections {
+        uuid id PK
+        text source
+        text matched_field_path
+    }
+```
