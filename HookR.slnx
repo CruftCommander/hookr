@@ -1,11 +1,13 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/HookR.Core/HookR.Core.csproj" />
+    <Project Path="src/HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
     <Project Path="src/HookR.Verifiers/HookR.Verifiers.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/HookR.ArchitectureTests/HookR.ArchitectureTests.csproj" />
     <Project Path="tests/HookR.Core.Tests/HookR.Core.Tests.csproj" />
+    <Project Path="tests/HookR.Storage.Tests/HookR.Storage.Tests.csproj" />
     <Project Path="tests/HookR.Verifiers.Tests/HookR.Verifiers.Tests.csproj" />
   </Folder>
 </Solution>
