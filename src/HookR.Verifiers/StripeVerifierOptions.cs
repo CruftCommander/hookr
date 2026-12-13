@@ -4,7 +4,7 @@ namespace HookR.Verifiers;
 public sealed class StripeVerifierOptions
 {
     /// <summary>The default tolerance, which matches Stripe's own libraries.</summary>
-    public static readonly TimeSpan DefaultTolerance = TimeSpan.FromSeconds(300);
+    public static readonly TimeSpan DefaultTolerance = SignedTimestamp.DefaultTolerance;
 
     /// <summary>
     /// How far the signed timestamp may be from now, in either direction, before the request is rejected as a
