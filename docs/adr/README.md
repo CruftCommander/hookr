@@ -1,0 +1,15 @@
+# Architecture decision records
+
+HookR records each significant design decision as an ADR in this folder, in the format Michael Nygard describes in [Documenting Architecture Decisions](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions): Context, Decision, Status, and Consequences.
+
+## Rules
+
+- One decision per file, named `NNNN-short-title.md`, numbered in the order the decisions are made.
+- An accepted ADR is never edited to change its decision. A later ADR supersedes it, and the old one's status links to the new one.
+- A pull request that makes a decision an ADR covers links the ADR in its "Design decision" section.
+
+## Index
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |

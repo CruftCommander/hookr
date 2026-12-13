@@ -42,6 +42,26 @@ flowchart LR
     deliver --> notify
 ```
 
+## Quickstart
+
+Arrives in v0.1.0.
+
+## For reviewers
+
+Arrives in v0.1.0.
+
+## Architecture
+
+Arrives in v0.1.0.
+
+## Guarantees and non-goals
+
+Arrives in v0.1.0.
+
+## Status
+
+Arrives in v0.1.0.
+
 ## Planned for v0.1.0
 
 - One ingest route per source with signature verification (Shopify, GitHub, Stripe, Standard Webhooks, Slack, Twilio, SNS, and others), size limits, and a fast acknowledgment.
