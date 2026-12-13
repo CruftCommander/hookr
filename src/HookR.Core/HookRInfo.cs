@@ -13,4 +13,8 @@ public static class HookRInfo
     /// <param name="version">A version string such as <c>0.1.0</c>, or null or blank for none.</param>
     public static string Describe(string? version) =>
         string.IsNullOrWhiteSpace(version) ? Name : $"{Name} {version}";
+
+    /// <summary>SCRATCH (M1b-01 acceptance): untested on purpose so the coverage gate fails; reverted next.</summary>
+    /// <param name="value">Any number.</param>
+    public static string Scratch(int value) => value > 0 ? "positive" : "not positive";
 }
