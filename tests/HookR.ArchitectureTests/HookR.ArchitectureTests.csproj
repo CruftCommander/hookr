@@ -24,7 +24,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Reference every src project, so its HookR.*.dll lands in the output and the rules cover it. -->
     <ProjectReference Include="../../src/HookR.Core/HookR.Core.csproj" />
+    <ProjectReference Include="../../src/HookR.Verifiers/HookR.Verifiers.csproj" />
   </ItemGroup>
 
 </Project>
