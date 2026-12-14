@@ -78,20 +78,21 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
     public async Task The_migration_applies_to_an_empty_database_and_does_nothing_on_a_second_run()
     {
         var database = $"migrate_{Guid.NewGuid():N}";
-        await using (var admin = new NpgsqlConnection(fixture.ConnectionString))
+        await using (var admin = new NpgsqlConnection(fixture.AdminConnectionString))
         {
             await admin.OpenAsync(Ct);
             await using var create = new NpgsqlCommand($"CREATE DATABASE {database}", admin);
             await create.ExecuteNonQueryAsync(Ct);
         }
 
-        var connectionString = new NpgsqlConnectionStringBuilder(fixture.ConnectionString) { Database = database }.ConnectionString;
-        await using var context = new HookRDbContext(PostgresFixture.OptionsFor(connectionString));
+        // A second run of create-roles.sql against existing roles is how passwords rotate; it must succeed.
+        await fixture.CreateRolesAsync(database, Ct);
+        await using var context = new HookRDbContext(PostgresFixture.OptionsFor(fixture.MigratorFor(database)));
 
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).ShouldHaveSingleItem().ShouldEndWith("_InitialSchema");
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")
@@ -115,15 +116,17 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
     [Fact]
     public async Task The_migration_can_be_scripted_down_to_an_empty_database()
     {
-        await using var context = new HookRDbContext(fixture.Options());
+        // The migration history belongs to the migrator; the app role cannot read it.
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
         var migrator = context.GetService<IMigrator>();
-        var applied = (await context.Database.GetAppliedMigrationsAsync(Ct)).Single();
+        var applied = (await context.Database.GetAppliedMigrationsAsync(Ct)).Last();
 
         var script = migrator.GenerateScript(fromMigration: applied, toMigration: Migration.InitialDatabase);
 
         script.ShouldContain("DROP TABLE outbox_deliveries");
         script.ShouldContain("DROP TABLE inbox_events");
         script.ShouldContain("DROP TABLE card_data_rejections");
+        script.ShouldContain("REVOKE ALL ON inbox_events FROM hookr_app");
     }
 
     [Fact]
