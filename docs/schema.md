@@ -140,6 +140,17 @@ The claim locks this row first (`FOR UPDATE`, or `UPDLOCK` without `READPAST`), 
 
 The outbound signing secret for `rotate-secret` is not designed here. How it is stored is a security control, decided with M5 (ADR 0003, open question 6).
 
+## Roles
+
+PostgreSQL only in v0.1.0; [ADR 0004](adr/0004-tenant-isolation.md) has the reasons.
+
+| Role | Owns | May do |
+| --- | --- | --- |
+| `hookr_migrator` | Every table and `__EFMigrationsHistory` | Runs migrations; has `BYPASSRLS` |
+| `hookr_app` | Nothing | `SELECT, INSERT` on `inbox_events` and `card_data_rejections`; `SELECT, INSERT, UPDATE` on `outbox_deliveries`; no `DELETE`, no DDL, no `BYPASSRLS` |
+
+`src/HookR.Storage.Postgres/Roles/create-roles.sql` creates both roles; migration `AppRoleGrants` grants the table rights.
+
 ## Diagram
 
 ```mermaid

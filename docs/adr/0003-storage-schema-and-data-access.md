@@ -14,7 +14,7 @@ Both providers use EF Core 10: `Npgsql.EntityFrameworkCore.PostgreSQL` and `Micr
 
 - **Why EF Core.** The plan's SQL Server row-level security design sets `SESSION_CONTEXT` from an EF Core connection interceptor every time a connection opens. Migrations (decision 3) come from the same model, so one model drives both providers.
 - **Raw SQL where EF cannot express the query.** The claim needs `FOR UPDATE SKIP LOCKED` on PostgreSQL and `WITH (UPDLOCK, READPAST, ROWLOCK)` on SQL Server, and the bulkhead first locks the destination's `destination_health` row. Each provider's store writes that query by hand with `FromSql` or `ExecuteSql`, with parameters only, never string concatenation. The fenced completion is also one statement per provider: `UPDATE ... WHERE id = @id AND claim_token = @token`, followed by a check of the affected row count.
-- **Tenant on every transaction.** Every query, reads included, runs in a transaction that first sets the tenant: `set_config('hookr.tenant_id', ..., true)` (the function form of `SET LOCAL`) on PostgreSQL, and `sp_set_session_context` (not read-only) on SQL Server. Both are set by the store at the start of its transaction (card M3-03); the plan's connection interceptor can take over the SQL Server call when row-level security arrives there in v0.2.0. Each store gets the tenant from `ITenantDatabaseResolver`. The tenant id is never a parameter a caller passes in, so a caller cannot write a row for another tenant.
+- **Tenant on every transaction.** Every query, reads included, runs in a transaction that first sets the tenant: `set_config('hookr.tenant_id', ..., true)` (the function form of `SET LOCAL`) on PostgreSQL, and `sp_set_session_context` (not read-only) from the interceptor on SQL Server. Each store gets the tenant from `ITenantDatabaseResolver`. The tenant id is never a parameter a caller passes in, so a caller cannot write a row for another tenant.
 
 Rejected:
 
@@ -116,7 +116,7 @@ The plan does not settle these. Each is listed here rather than chosen, as the c
 
 ## Status
 
-Accepted. Merged by the agent under Jeff's ruling of December 13, 2026; Jeff reviews the design after it merges.
+Accepted. Merged by the agent under Jeff's ruling of December 13, 2026; Jeff reviews the design after it merges. Where the SQL Server tenant is set is superseded by [ADR 0004](0004-tenant-isolation.md), decision 4.
 
 ## Consequences
 

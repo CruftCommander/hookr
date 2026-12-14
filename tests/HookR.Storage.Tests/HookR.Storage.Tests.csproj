@@ -23,6 +23,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The fixture runs the shipped role script, not a copy. -->
+    <None Include="../../src/HookR.Storage.Postgres/Roles/create-roles.sql" Link="Roles/create-roles.sql" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/HookR.Core/HookR.Core.csproj" />
     <ProjectReference Include="../../src/HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
     <ProjectReference Include="../../src/HookR.Storage.SqlServer/HookR.Storage.SqlServer.csproj" />
