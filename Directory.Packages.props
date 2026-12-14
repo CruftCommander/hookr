@@ -11,6 +11,11 @@
     <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.16" />
   </ItemGroup>
 
+  <ItemGroup Label="Resilience">
+    <!-- The per-attempt timeout (card M4-02). Capped below 9 on the allowlist: Polly's maintenance fee applies there. -->
+    <PackageVersion Include="Polly.Core" Version="8.9.1" />
+  </ItemGroup>
+
   <ItemGroup Label="Storage">
     <!-- EF Core 10.0.x, its SQL Server provider, and the Npgsql provider line built for it; 11.x targets .NET 11. -->
     <!-- Transitive pin: the Npgsql provider asks for EF Core 10.0.15 and Design brings 10.0.16. Pinning Relational

@@ -21,8 +21,9 @@ public interface IOutboxStore
     Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Records the outcome of one attempt, but only while <paramref name="claimToken"/> is still the row's token
-    /// (fencing). Returns false, and changes nothing, when the lease was lost to another dispatcher or a cancellation.
+    /// Records the outcome of one attempt, but only while <paramref name="claimToken"/> is still the row's token and its
+    /// lease has not expired (fencing). Returns false, and changes nothing, when the lease expired or was lost to another
+    /// dispatcher, a cancellation, or an erasure.
     /// </summary>
     /// <param name="deliveryId">The delivery attempted.</param>
     /// <param name="claimToken">The token from the claim that made the attempt.</param>
