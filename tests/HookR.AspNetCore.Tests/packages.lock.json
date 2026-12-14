@@ -681,7 +681,10 @@
         }
       },
       "hookr.core": {
-        "type": "Project"
+        "type": "Project",
+        "dependencies": {
+          "CloudNative.CloudEvents": "[2.9.0, )"
+        }
       },
       "hookr.host": {
         "type": "Project",

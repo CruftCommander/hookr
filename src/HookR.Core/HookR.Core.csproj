@@ -4,4 +4,9 @@
     <RootNamespace>HookR.Core</RootNamespace>
   </PropertyGroup>
 
+  <!-- SCRATCH (card M3c-03): proves the architecture rule fails; reverted in the next commit. -->
+  <ItemGroup>
+    <PackageReference Include="CloudNative.CloudEvents" />
+  </ItemGroup>
+
 </Project>
