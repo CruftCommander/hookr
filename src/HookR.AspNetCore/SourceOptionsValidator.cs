@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using HookR.Core.Dedup;
 using HookR.Core.Verification;
 using Microsoft.Extensions.Options;
 
@@ -20,6 +21,11 @@ public sealed partial class SourceOptionsValidator(IEnumerable<VerifierProvider>
         ArgumentNullException.ThrowIfNull(options);
 
         var failures = options.Sources.SelectMany(source => ValidateSource(source.Key, source.Value)).ToList();
+        if (options.SubjectKeys.Keys.Count > 0 || options.Sources.Values.Any(source => source.SubjectKeyPaths.Count > 0))
+        {
+            failures.AddRange(SubjectKeyConfiguration.Validate(options.SubjectKeys));
+        }
+
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 
@@ -70,7 +76,7 @@ public sealed partial class SourceOptionsValidator(IEnumerable<VerifierProvider>
             yield return $"Source '{sourceName}': {failure}";
         }
 
-        foreach (var failure in provider.ValidateDedup(source))
+        foreach (var failure in provider.ValidateDedup(source).Concat(provider.ValidateEventType(source)).Concat(ValidatePaths(source)))
         {
             yield return $"Source '{sourceName}': {failure}";
         }
@@ -79,6 +85,30 @@ public sealed partial class SourceOptionsValidator(IEnumerable<VerifierProvider>
         if (verifierError is not null)
         {
             yield return $"Source '{sourceName}': invalid {provider.Scheme} options: {verifierError}";
+        }
+    }
+
+    private static IEnumerable<string> ValidatePaths(SourceOptions source)
+    {
+        if (source.ResourceVersionJsonPath is not null && !JsonFieldPath.TryParse(source.ResourceVersionJsonPath, out _))
+        {
+            yield return $"ResourceVersionJsonPath '{source.ResourceVersionJsonPath}' is not a valid JSON field path.";
+        }
+
+        for (var i = 0; i < source.SubjectKeyPaths.Count; i++)
+        {
+            if (!JsonFieldPath.TryParse(source.SubjectKeyPaths[i], out _))
+            {
+                yield return $"SubjectKeyPaths[{i}] '{source.SubjectKeyPaths[i]}' is not a valid JSON field path.";
+            }
+        }
+
+        for (var i = 0; i < source.CardDetectionExcludedPaths.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(source.CardDetectionExcludedPaths[i]) || !source.CardDetectionExcludedPaths[i].StartsWith('$'))
+            {
+                yield return $"CardDetectionExcludedPaths[{i}] must be a field path as a rejection reports it, starting with $.";
+            }
         }
     }
 

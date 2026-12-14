@@ -36,6 +36,13 @@ public sealed class JsonFieldPathTests
         path.ShouldBeNull();
     }
 
+    [Fact]
+    public void Parse_returns_a_valid_path_and_rejects_an_invalid_one()
+    {
+        JsonFieldPath.Parse("$.id").Text.ShouldBe("$.id");
+        Should.Throw<ArgumentException>(() => JsonFieldPath.Parse("id"));
+    }
+
     [Theory]
     [InlineData("""{"id":"evt_1"}""", "$.id", "evt_1")]
     [InlineData("""{"id":42}""", "$.id", "42")]

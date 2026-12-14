@@ -36,6 +36,35 @@ public sealed class SourceOptions
     /// </summary>
     public string? DedupJsonPath { get; set; }
 
+    /// <summary>
+    /// <c>generic-hmac</c> only: the header that carries the provider's event type. Set this or
+    /// <see cref="EventTypeJsonPath"/>, not both. With neither, the type is <c>{source}.webhook</c>.
+    /// </summary>
+    public string? EventTypeHeader { get; set; }
+
+    /// <summary><c>generic-hmac</c> only: the body field that carries the provider's event type, for example <c>$.type</c>.</summary>
+    public string? EventTypeJsonPath { get; set; }
+
+    /// <summary>
+    /// The body field that carries the provider's resource version or updated-at, for example
+    /// <c>$.data.object.updated</c>. It becomes the <c>resourceversion</c> extension, so subscribers can drop stale
+    /// updates (plan, Non-goals). Unset: no extension.
+    /// </summary>
+    public string? ResourceVersionJsonPath { get; set; }
+
+    /// <summary>
+    /// Body fields that identify a data subject, for example <c>$.customer.email</c>. Each value found is stored in the
+    /// erasure index as an HMAC (<see cref="SubjectKeyOptions"/>), never as plain text.
+    /// </summary>
+    public IList<string> SubjectKeyPaths { get; } = [];
+
+    /// <summary>
+    /// Field paths the card-number detector skips, exactly as a rejection reports them, for example
+    /// <c>$.data.object.id</c>. An exclusion covers the field and everything under it. Use it for a known id field that a
+    /// false positive named.
+    /// </summary>
+    public IList<string> CardDetectionExcludedPaths { get; } = [];
+
     /// <summary>Options for the <c>stripe</c> scheme.</summary>
     public StripeVerifierOptions Stripe { get; set; } = new();
 
@@ -67,4 +96,21 @@ public sealed class HookROptions
 
     /// <summary>The configured sources, by name.</summary>
     public IDictionary<string, SourceOptions> Sources { get; } = new Dictionary<string, SourceOptions>(StringComparer.Ordinal);
+
+    /// <summary>The HMAC keys for the erasure index. Required once any source sets <see cref="SourceOptions.SubjectKeyPaths"/>.</summary>
+    public SubjectKeyOptions SubjectKeys { get; set; } = new();
+}
+
+/// <summary>
+/// HMAC keys for the erasure index, bound from <c>HookR:SubjectKeys</c>. Supply the key values from the environment or
+/// a secret store, never a committed file. A retired version stays configured until no stored row uses it; M7 moves
+/// the keys to a secret store.
+/// </summary>
+public sealed class SubjectKeyOptions
+{
+    /// <summary>The version new rows are written with. It must name one of <see cref="Keys"/>.</summary>
+    public int? CurrentVersion { get; set; }
+
+    /// <summary>Base64 keys of at least 32 bytes, by positive version number, for example <c>Keys:1</c>.</summary>
+    public IDictionary<string, string> Keys { get; } = new Dictionary<string, string>(StringComparer.Ordinal);
 }

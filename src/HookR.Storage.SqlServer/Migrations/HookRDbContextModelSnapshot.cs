@@ -293,6 +293,60 @@ namespace HookR.Storage.SqlServer.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HookR.Storage.SqlServer.Entities.SubjectKeyRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("CAST(SYSUTCDATETIME() AS datetimeoffset(6))");
+
+                    b.Property<Guid>("InboxEventId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("inbox_event_id");
+
+                    b.Property<byte[]>("KeyHmac")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("binary(32)")
+                        .HasColumnName("key_hmac")
+                        .IsFixedLength();
+
+                    b.Property<int>("KeyVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("key_version");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_subject_keys");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("Id"), false);
+
+                    b.HasIndex("InboxEventId")
+                        .HasDatabaseName("ix_subject_keys_inbox_event_fk");
+
+                    b.HasIndex("TenantId", "CreatedAt")
+                        .HasDatabaseName("ix_subject_keys_created");
+
+                    SqlServerIndexBuilderExtensions.IsClustered(b.HasIndex("TenantId", "CreatedAt"));
+
+                    b.HasIndex("TenantId", "KeyHmac")
+                        .HasDatabaseName("ix_subject_keys_hmac");
+
+                    b.ToTable("subject_keys", (string)null);
+                });
+
             modelBuilder.Entity("HookR.Storage.SqlServer.Entities.OutboxDeliveryRow", b =>
                 {
                     b.HasOne("HookR.Storage.SqlServer.Entities.InboxEventRow", null)
@@ -301,6 +355,16 @@ namespace HookR.Storage.SqlServer.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_outbox_deliveries_inbox_events");
+                });
+
+            modelBuilder.Entity("HookR.Storage.SqlServer.Entities.SubjectKeyRow", b =>
+                {
+                    b.HasOne("HookR.Storage.SqlServer.Entities.InboxEventRow", null)
+                        .WithMany()
+                        .HasForeignKey("InboxEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_subject_keys_inbox_events");
                 });
 #pragma warning restore 612, 618
         }

@@ -4,6 +4,7 @@ using Shouldly;
 namespace HookR.AspNetCore.Tests;
 
 /// <summary>A bad source stops the host from starting, with the source named (card M3c-01).</summary>
+[Collection(HostTests.Name)]
 public sealed class StartupTests
 {
     [Theory]

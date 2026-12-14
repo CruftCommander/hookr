@@ -8,6 +8,7 @@ namespace HookR.AspNetCore.Tests;
 
 /// <summary>Deduplication through the ingest route (card M3c-02; plan, Request flow, step 3).</summary>
 [Trait("Category", "Integration")]
+[Collection(HostTests.Name)]
 public sealed class DedupIngestTests(IngestFixture fixture) : IClassFixture<IngestFixture>
 {
     [Fact]

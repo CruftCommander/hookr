@@ -1,5 +1,6 @@
 using System.Text;
 using HookR.Core.Dedup;
+using HookR.Core.Envelope;
 using HookR.Core.Verification;
 using HookR.Verifiers;
 
@@ -27,6 +28,22 @@ public abstract class VerifierProvider
     /// <summary>Scheme-specific checks on the source's secrets, beyond "at least one, none empty".</summary>
     public virtual IEnumerable<string> ValidateSecrets(IReadOnlyList<SigningSecret> secrets) => [];
 
+    /// <summary>Creates the reader for the source's event type and time. Called only after validation passes.</summary>
+    public abstract IEventMetadataReader CreateEventMetadataReader(SourceOptions source);
+
+    /// <summary>
+    /// Checks the source's event type settings. By default a scheme reads the type the provider sends, so
+    /// <see cref="SourceOptions.EventTypeHeader"/> and <see cref="SourceOptions.EventTypeJsonPath"/> must be unset.
+    /// </summary>
+    public virtual IEnumerable<string> ValidateEventType(SourceOptions source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.EventTypeHeader is not null || source.EventTypeJsonPath is not null)
+        {
+            yield return $"EventTypeHeader and EventTypeJsonPath apply only to the generic-hmac scheme; {Scheme} sends its own event type.";
+        }
+    }
+
     /// <summary>Creates the source's dedup key extractor. Called only after <see cref="ValidateDedup"/> passes.</summary>
     public abstract IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source);
 
@@ -48,6 +65,8 @@ internal sealed class GitHubVerifierProvider : VerifierProvider
 {
     public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new GitHubDedupKeyExtractor();
 
+    public override IEventMetadataReader CreateEventMetadataReader(SourceOptions source) => new GitHubEventMetadataReader();
+
     public override string Scheme => "github";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new GitHubVerifier(timeProvider);
@@ -56,6 +75,8 @@ internal sealed class GitHubVerifierProvider : VerifierProvider
 internal sealed class ShopifyVerifierProvider : VerifierProvider
 {
     public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new ShopifyDedupKeyExtractor();
+
+    public override IEventMetadataReader CreateEventMetadataReader(SourceOptions source) => new ShopifyEventMetadataReader();
 
     public override string Scheme => "shopify";
 
@@ -66,6 +87,8 @@ internal sealed class StripeVerifierProvider : VerifierProvider
 {
     public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new StripeDedupKeyExtractor();
 
+    public override IEventMetadataReader CreateEventMetadataReader(SourceOptions source) => new StripeEventMetadataReader();
+
     public override string Scheme => "stripe";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new StripeVerifier(timeProvider, source.Stripe);
@@ -75,6 +98,8 @@ internal sealed class SlackVerifierProvider : VerifierProvider
 {
     public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new SlackDedupKeyExtractor();
 
+    public override IEventMetadataReader CreateEventMetadataReader(SourceOptions source) => new SlackEventMetadataReader();
+
     public override string Scheme => "slack";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new SlackVerifier(timeProvider, source.Slack);
@@ -83,6 +108,8 @@ internal sealed class SlackVerifierProvider : VerifierProvider
 internal sealed class StandardWebhooksVerifierProvider : VerifierProvider
 {
     public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new StandardWebhooksDedupKeyExtractor();
+
+    public override IEventMetadataReader CreateEventMetadataReader(SourceOptions source) => new StandardWebhooksEventMetadataReader();
 
     public override string Scheme => "standard-webhooks";
 
@@ -115,6 +142,30 @@ internal sealed class GenericHmacVerifierProvider : VerifierProvider
         ArgumentNullException.ThrowIfNull(source);
         var path = JsonFieldPath.TryParse(source.DedupJsonPath, out var parsed) ? parsed : null;
         return new GenericHmacDedupKeyExtractor(source.DedupHeader, path);
+    }
+
+    public override IEventMetadataReader CreateEventMetadataReader(SourceOptions source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var path = JsonFieldPath.TryParse(source.EventTypeJsonPath, out var parsed) ? parsed : null;
+        return new GenericHmacEventMetadataReader(source.EventTypeHeader, path);
+    }
+
+    public override IEnumerable<string> ValidateEventType(SourceOptions source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.EventTypeHeader is not null && source.EventTypeJsonPath is not null)
+        {
+            yield return "set EventTypeHeader or EventTypeJsonPath, not both.";
+        }
+        else if (source.EventTypeHeader is { } header && string.IsNullOrWhiteSpace(header))
+        {
+            yield return "EventTypeHeader must not be blank.";
+        }
+        else if (source.EventTypeJsonPath is not null && !JsonFieldPath.TryParse(source.EventTypeJsonPath, out _))
+        {
+            yield return $"EventTypeJsonPath '{source.EventTypeJsonPath}' is not a valid JSON field path: use $ followed by .name segments, for example $.type.";
+        }
     }
 
     // The template signs only {timestamp} and {body}, so the one header it covers is the timestamp header. An unsigned

@@ -159,10 +159,140 @@ public sealed class SourceOptionsValidatorTests
     public void Dedup_settings_on_a_provider_scheme_fail(string scheme)
     {
         var source = Source(scheme, scheme == "stripe" ? "whsec_x" : "s");
-        source.DedupJsonPath = "$.id";
+        if (scheme == "stripe")
+        {
+            source.DedupJsonPath = "$.id";
+        }
+        else
+        {
+            source.DedupHeader = "X-Id";
+        }
 
         Failures(("orders", source)).ShouldHaveSingleItem()
             .ShouldBe($"Source 'orders': DedupHeader and DedupJsonPath apply only to the generic-hmac scheme; {scheme} takes its dedup key from the provider's event id.");
+    }
+
+    [Fact]
+    public void Subject_key_paths_without_any_key_fail()
+    {
+        var source = Source("github", "s");
+        source.SubjectKeyPaths.Add("$.sender.login");
+
+        Failures(("ci", source)).ShouldBe(["SubjectKeys: a source sets SubjectKeyPaths, so at least one key is required under HookR:SubjectKeys:Keys."]);
+    }
+
+    [Fact]
+    public void Subject_key_paths_with_a_valid_current_key_pass()
+    {
+        var source = Source("github", "s");
+        source.SubjectKeyPaths.Add("$.sender.login");
+        var options = Options(("ci", source));
+        options.SubjectKeys.Keys["1"] = Convert.ToBase64String(new byte[32]);
+        options.SubjectKeys.CurrentVersion = 1;
+
+        Validator().Validate(null, options).Succeeded.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Each_bad_subject_key_is_named_by_version_and_never_by_value()
+    {
+        var options = Options(("ci", Source("github", "s")));
+        options.SubjectKeys.Keys["0"] = Convert.ToBase64String(new byte[32]);
+        options.SubjectKeys.Keys["v2"] = Convert.ToBase64String(new byte[32]);
+        options.SubjectKeys.Keys["3"] = "not*base64";
+        options.SubjectKeys.Keys["4"] = Convert.ToBase64String(new byte[16]);
+        options.SubjectKeys.CurrentVersion = 9;
+
+        var failures = Validator().Validate(null, options).Failures!.ToList();
+
+        failures.ShouldBe(
+        [
+            "SubjectKeys: key version '0' must be a positive whole number.",
+            "SubjectKeys: key version 'v2' must be a positive whole number.",
+            "SubjectKeys: key version 3 is not valid base64.",
+            "SubjectKeys: key version 4 is 16 bytes; at least 32 are required.",
+            "SubjectKeys: CurrentVersion must name one of the configured key versions.",
+        ]);
+        failures.ShouldNotContain(f => f.Contains("not*base64", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_missing_current_version_fails()
+    {
+        var options = Options(("ci", Source("github", "s")));
+        options.SubjectKeys.Keys["1"] = Convert.ToBase64String(new byte[32]);
+
+        Validator().Validate(null, options).Failures.ShouldBe(["SubjectKeys: CurrentVersion must name one of the configured key versions."]);
+    }
+
+    [Fact]
+    public void Invalid_resource_version_subject_key_and_exclusion_paths_fail_by_position()
+    {
+        var source = Source("github", "s");
+        source.ResourceVersionJsonPath = "updated";
+        source.SubjectKeyPaths.Add("$.ok");
+        source.SubjectKeyPaths.Add("$.items[0]");
+        source.CardDetectionExcludedPaths.Add("$.data.id");
+        source.CardDetectionExcludedPaths.Add(" ");
+        source.CardDetectionExcludedPaths.Add("data.id");
+        var options = Options(("ci", source));
+        options.SubjectKeys.Keys["1"] = Convert.ToBase64String(new byte[32]);
+        options.SubjectKeys.CurrentVersion = 1;
+
+        Validator().Validate(null, options).Failures.ShouldBe(
+        [
+            "Source 'ci': ResourceVersionJsonPath 'updated' is not a valid JSON field path.",
+            "Source 'ci': SubjectKeyPaths[1] '$.items[0]' is not a valid JSON field path.",
+            "Source 'ci': CardDetectionExcludedPaths[1] must be a field path as a rejection reports it, starting with $.",
+            "Source 'ci': CardDetectionExcludedPaths[2] must be a field path as a rejection reports it, starting with $.",
+        ]);
+    }
+
+    [Fact]
+    public void Event_type_settings_on_a_provider_scheme_fail()
+    {
+        var source = Source("github", "s");
+        source.EventTypeHeader = "X-Type";
+
+        Failures(("ci", source)).ShouldBe(["Source 'ci': EventTypeHeader and EventTypeJsonPath apply only to the generic-hmac scheme; github sends its own event type."]);
+    }
+
+    [Theory]
+    [InlineData("X-Type", "$.type", "Source 'ci': set EventTypeHeader or EventTypeJsonPath, not both.")]
+    [InlineData(" ", null, "Source 'ci': EventTypeHeader must not be blank.")]
+    [InlineData(null, "type", "Source 'ci': EventTypeJsonPath 'type' is not a valid JSON field path: use $ followed by .name segments, for example $.type.")]
+    public void Invalid_Generic_HMAC_event_type_settings_fail(string? header, string? path, string expected)
+    {
+        var source = Generic(new string('k', 32));
+        source.EventTypeHeader = header;
+        source.EventTypeJsonPath = path;
+
+        Failures(("ci", source)).ShouldBe([expected]);
+    }
+
+    [Theory]
+    [InlineData("X-Type", null)]
+    [InlineData(null, "$.type")]
+    public void Valid_Generic_HMAC_event_type_settings_pass(string? header, string? path)
+    {
+        var source = Generic(new string('k', 32));
+        source.EventTypeHeader = header;
+        source.EventTypeJsonPath = path;
+
+        Validate(("ci", source)).Succeeded.ShouldBeTrue();
+    }
+
+    private static SourceOptionsValidator Validator() => new(Providers, TimeProvider.System);
+
+    private static HookROptions Options(params (string Name, SourceOptions Source)[] sources)
+    {
+        var options = new HookROptions();
+        foreach (var (name, source) in sources)
+        {
+            options.Sources[name] = source;
+        }
+
+        return options;
     }
 
     private static SourceOptions TimestampedGeneric()

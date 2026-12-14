@@ -27,6 +27,10 @@
     <!-- Reference every src project, so its HookR.*.dll lands in the output and the rules cover it. -->
     <ProjectReference Include="../../src/HookR.Core/HookR.Core.csproj" />
     <ProjectReference Include="../../src/HookR.Verifiers/HookR.Verifiers.csproj" />
+    <ProjectReference Include="../../src/HookR.AspNetCore/HookR.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
+    <ProjectReference Include="../../src/HookR.Storage.SqlServer/HookR.Storage.SqlServer.csproj" />
+    <ProjectReference Include="../../src/HookR.Host/HookR.Host.csproj" />
   </ItemGroup>
 
 </Project>

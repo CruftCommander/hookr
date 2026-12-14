@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using HookR.Core.Dedup;
+using HookR.Core.Envelope;
 using HookR.Core.Verification;
 using Shouldly;
 
@@ -27,6 +28,46 @@ public sealed class DedupProviderTests
 
         provider.CreateDedupKeyExtractor(new SourceOptions { Scheme = scheme }).ShouldBeOfType(expected);
         provider.ValidateDedup(new SourceOptions { Scheme = scheme }).ShouldBeEmpty();
+    }
+
+    public static TheoryData<string, Type> Readers => new()
+    {
+        { "github", typeof(GitHubEventMetadataReader) },
+        { "shopify", typeof(ShopifyEventMetadataReader) },
+        { "stripe", typeof(StripeEventMetadataReader) },
+        { "slack", typeof(SlackEventMetadataReader) },
+        { "standard-webhooks", typeof(StandardWebhooksEventMetadataReader) },
+        { "generic-hmac", typeof(GenericHmacEventMetadataReader) },
+    };
+
+    [Theory]
+    [MemberData(nameof(Readers))]
+    public void Each_scheme_creates_its_own_event_metadata_reader(string scheme, Type expected)
+    {
+        var provider = Providers().Single(p => p.Scheme == scheme);
+
+        provider.CreateEventMetadataReader(new SourceOptions { Scheme = scheme }).ShouldBeOfType(expected);
+        provider.ValidateEventType(new SourceOptions { Scheme = scheme }).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_Generic_HMAC_source_reads_its_type_from_the_configured_field()
+    {
+        var source = new SourceOptions { Scheme = "generic-hmac", EventTypeJsonPath = "$.kind" };
+
+        new GenericHmacVerifierProvider().CreateEventMetadataReader(source).Read(Request("""{"kind":"build.done"}""")).ProviderType.ShouldBe("build.done");
+        Should.Throw<ArgumentNullException>(() => new GenericHmacVerifierProvider().CreateEventMetadataReader(null!));
+        Should.Throw<ArgumentNullException>(() => new GenericHmacVerifierProvider().ValidateEventType(null!).ToList());
+        Should.Throw<ArgumentNullException>(() => new GitHubVerifierProvider().ValidateEventType(null!).ToList());
+    }
+
+    [Fact]
+    public void No_subject_keys_configured_means_no_hasher()
+    {
+        SubjectKeyConfiguration.CreateHasher(new SubjectKeyOptions()).ShouldBeNull();
+        var noCurrent = new SubjectKeyOptions();
+        noCurrent.Keys["1"] = Convert.ToBase64String(new byte[32]);
+        SubjectKeyConfiguration.CreateHasher(noCurrent).ShouldBeNull();
     }
 
     [Fact]

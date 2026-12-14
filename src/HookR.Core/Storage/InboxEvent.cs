@@ -38,4 +38,10 @@ public sealed record InboxEvent(
     /// cover its event id (see <see cref="Dedup.DedupKeys.Secondary"/>). Null for every other source.
     /// </summary>
     public string? SecondaryDedupKey { get; init; }
+
+    /// <summary>
+    /// The event's subject keys for the erasure index, as HMACs (<see cref="Erasure.SubjectKey"/>). The store writes
+    /// them in the same transaction as the event. Empty when the source configures no subject key paths.
+    /// </summary>
+    public IReadOnlyList<Erasure.SubjectKey> SubjectKeys { get; init; } = [];
 }

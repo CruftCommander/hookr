@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using HookR.Core.Delivery;
+using HookR.Core.Erasure;
 using HookR.Core.Storage;
 using Shouldly;
 
@@ -21,6 +22,60 @@ public abstract class StorageContractTests
     protected abstract Task<int> CountInboxRowsAsync(Guid inboxEventId);
 
     protected abstract Task<IReadOnlyList<OutboxDelivery>> ReadOutboxRowsAsync(Guid inboxEventId);
+
+    protected abstract ICardDataRejectionStore CreateRejectionStore();
+
+    protected abstract Task<IReadOnlyList<(byte[] Hmac, int KeyVersion)>> ReadSubjectKeysAsync(Guid inboxEventId);
+
+    protected abstract Task<CardDataRejection?> ReadRejectionAsync(Guid id);
+
+    [Fact]
+    public async Task Accept_writes_one_erasure_index_row_per_subject_key_with_the_event()
+    {
+        var first = RandomNumberGenerator.GetBytes(32);
+        var second = RandomNumberGenerator.GetBytes(32);
+        var inboxEvent = NewEvent() with { SubjectKeys = [new SubjectKey(first, 1), new SubjectKey(second, 2)] };
+
+        (await CreateInboxStore().AcceptAsync(inboxEvent, [], CancellationToken.None)).ShouldBe(AcceptResult.Accepted);
+
+        var rows = await ReadSubjectKeysAsync(inboxEvent.Id);
+        rows.Select(r => (Convert.ToHexString(r.Hmac), r.KeyVersion)).Order()
+            .ShouldBe(new[] { (Convert.ToHexString(first), 1), (Convert.ToHexString(second), 2) }.Order());
+    }
+
+    [Fact]
+    public async Task A_duplicate_writes_no_erasure_index_rows()
+    {
+        var store = CreateInboxStore();
+        var first = NewEvent();
+        await store.AcceptAsync(first, [], CancellationToken.None);
+        var repeat = NewEvent() with { DedupKey = first.DedupKey, SubjectKeys = [new SubjectKey(RandomNumberGenerator.GetBytes(32), 1)] };
+
+        (await store.AcceptAsync(repeat, [], CancellationToken.None)).ShouldBe(AcceptResult.Duplicate);
+
+        (await ReadSubjectKeysAsync(repeat.Id)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_failure_after_the_inbox_insert_leaves_no_erasure_index_rows()
+    {
+        var inboxEvent = NewEvent() with { SubjectKeys = [new SubjectKey(RandomNumberGenerator.GetBytes(32), 1)] };
+
+        await Should.ThrowAsync<Exception>(() => CreateInboxStore(failOutboxInsert: true).AcceptAsync(inboxEvent, [Guid.CreateVersion7()], CancellationToken.None));
+
+        (await ReadSubjectKeysAsync(inboxEvent.Id)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Record_writes_one_card_data_rejection()
+    {
+        var rejection = new CardDataRejection(Guid.CreateVersion7(), "stripe", "evt_1", "evt_1", "$.data.object.note", "card_number", ReceivedAt);
+
+        await CreateRejectionStore().RecordAsync(rejection, CancellationToken.None);
+
+        (await ReadRejectionAsync(rejection.Id)).ShouldBe(rejection);
+        await Should.ThrowAsync<ArgumentNullException>(() => CreateRejectionStore().RecordAsync(null!, CancellationToken.None));
+    }
 
     [Fact]
     public async Task Accept_writes_the_inbox_row_and_one_pending_outbox_row_per_subscription()

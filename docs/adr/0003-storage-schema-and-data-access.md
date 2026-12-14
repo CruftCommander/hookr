@@ -116,7 +116,7 @@ The plan does not settle these. Each is listed here rather than chosen, as the c
 
 ## Status
 
-Accepted. Merged by the agent under Jeff's ruling of December 13, 2026; Jeff reviews the design after it merges. Where the SQL Server tenant is set is superseded by [ADR 0004](0004-tenant-isolation.md), decision 4. Open question 1 is answered by [ADR 0005](0005-deduplication-keys.md).
+Accepted. Merged by the agent under Jeff's ruling of December 13, 2026; Jeff reviews the design after it merges. Where the SQL Server tenant is set is superseded by [ADR 0004](0004-tenant-isolation.md), decision 4. Open question 1 is answered by [ADR 0005](0005-deduplication-keys.md), and open question 2 by [ADR 0006](0006-envelope-and-erasure-index.md).
 
 ## Consequences
 

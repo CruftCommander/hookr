@@ -37,6 +37,25 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
             r.ClaimToken, r.IdempotencyKey, r.ReplayId, r.CreatedAt, r.LastErrorCode))];
     }
 
+    protected override ICardDataRejectionStore CreateRejectionStore() =>
+        new PostgresCardDataRejectionStore(
+            new Factory(fixture.Options()),
+            new SingleTenantDatabaseResolver(new TenantDatabase(TenantId, "hookr")));
+
+    protected override async Task<IReadOnlyList<(byte[] Hmac, int KeyVersion)>> ReadSubjectKeysAsync(Guid inboxEventId)
+    {
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
+        var rows = await context.SubjectKeys.Where(k => k.InboxEventId == inboxEventId && k.TenantId == TenantId).ToListAsync(Ct);
+        return [.. rows.Select(r => (r.KeyHmac, r.KeyVersion))];
+    }
+
+    protected override async Task<CardDataRejection?> ReadRejectionAsync(Guid id)
+    {
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
+        var row = await context.CardDataRejections.SingleOrDefaultAsync(r => r.Id == id && r.TenantId == TenantId, Ct);
+        return row is null ? null : new CardDataRejection(row.Id, row.Source, row.EventId, row.DedupKey, row.MatchedFieldPath, row.ReasonCode, row.RejectedAt);
+    }
+
     [Fact]
     public async Task Accept_stores_the_body_and_attributes_byte_for_byte()
     {
@@ -93,12 +112,12 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants", "_RowLevelSecurity", "_SecondaryDedupKey"]);
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants", "_RowLevelSecurity", "_SecondaryDedupKey", "_SubjectKeys"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")
             .ToListAsync(Ct);
-        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "inbox_events", "outbox_deliveries"]);
+        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "inbox_events", "outbox_deliveries", "subject_keys"]);
     }
 
     [Fact]

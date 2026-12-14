@@ -92,13 +92,33 @@ One row per webhook refused because its body holds a card number. The payload is
 | `id` | `uuid` | `uniqueidentifier` | No | Primary key |
 | `tenant_id` | `varchar(64)` | `nvarchar(64)` | No | Tenant; row-level security |
 | `source` | `varchar(100)` | `nvarchar(100)` | No | Configured source name |
-| `event_id` | `varchar(200)` | `nvarchar(200)` | Yes | Provider event id when the request carries one (ADR 0003, open question 2) |
+| `event_id` | `varchar(200)` | `nvarchar(200)` | Yes | Provider event id when the request carries one; null when the dedup key is the body hash ([ADR 0006](adr/0006-envelope-and-erasure-index.md)) |
 | `dedup_key` | `varchar(200)` | `nvarchar(200)` | No | The dedup key the event would have had, so the support team can find the provider's resend |
 | `matched_field_path` | `varchar(500)` | `nvarchar(500)` | No | JSON path of the first match, for example `$.order.note`; used to add a per-source exclusion for a false positive |
 | `reason_code` | `varchar(32)` | `varchar(32)` | No | Why it was refused, for example `card_number` |
 | `rejected_at` | `timestamptz` | `datetimeoffset(6)` | No | When HookR refused it (application `TimeProvider`) |
 
 Index: `ix_card_data_rejections_at` on `tenant_id`, `rejected_at`.
+
+## `subject_keys`
+
+The erasure index ([ADR 0006](adr/0006-envelope-and-erasure-index.md)): one row per distinct subject key per event, written in the inbox transaction. It holds an HMAC, never the subject key.
+
+| Column | PostgreSQL | SQL Server | Null | Purpose |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | `uniqueidentifier` | No | Primary key |
+| `tenant_id` | `varchar(64)` | `nvarchar(64)` | No | Tenant; row-level security |
+| `inbox_event_id` | `uuid` | `uniqueidentifier` | No | The event; foreign key to `inbox_events.id` |
+| `key_hmac` | `bytea` (32 bytes) | `binary(32)` | No | HMAC-SHA256 of the subject key's UTF-8 bytes |
+| `key_version` | `integer` | `int` | No | The HMAC key version used, so erasure can match under every version still in use |
+| `created_at` | `timestamptz` | `datetimeoffset(6)` | No | When the row was written (database clock) |
+
+| Index | Columns | Kind |
+| --- | --- | --- |
+| Primary key | `id` | PostgreSQL: B-tree; SQL Server: nonclustered |
+| `ix_subject_keys_hmac` | `tenant_id`, `key_hmac` | The erasure lookup |
+| `ix_subject_keys_inbox_event_fk` | `inbox_event_id` | Backs the foreign key |
+| `ix_subject_keys_created` | `tenant_id`, `created_at` | SQL Server only: the clustered index |
 
 ## Tables later cards create
 
@@ -149,15 +169,16 @@ PostgreSQL only in v0.1.0; [ADR 0004](adr/0004-tenant-isolation.md) has the reas
 | Role | Owns | May do |
 | --- | --- | --- |
 | `hookr_migrator` | Every table and `__EFMigrationsHistory` | Runs migrations; has `BYPASSRLS` |
-| `hookr_app` | Nothing | `SELECT, INSERT` on `inbox_events` and `card_data_rejections`; `SELECT, INSERT, UPDATE` on `outbox_deliveries`; no `DELETE`, no DDL, no `BYPASSRLS` |
+| `hookr_app` | Nothing | `SELECT, INSERT` on `inbox_events`, `card_data_rejections`, and `subject_keys`; `SELECT, INSERT, UPDATE` on `outbox_deliveries`; no `DELETE`, no DDL, no `BYPASSRLS` |
 
-`src/HookR.Storage.Postgres/Roles/create-roles.sql` creates both roles; migration `AppRoleGrants` grants the table rights.
+`src/HookR.Storage.Postgres/Roles/create-roles.sql` creates both roles; migration `AppRoleGrants` grants the table rights, and each later table's migration grants its own (`SubjectKeys`).
 
 ## Diagram
 
 ```mermaid
 erDiagram
     inbox_events ||--o{ outbox_deliveries : "delivered as"
+    inbox_events ||--o{ subject_keys : "erasure index"
     subscriptions ||--o{ outbox_deliveries : "matched by (FK from M5)"
     subscriptions }o--|| destination_health : "sends to"
     inbox_events {
@@ -173,6 +194,12 @@ erDiagram
         uuid subscription_id
         varchar state
         uuid claim_token
+    }
+    subject_keys {
+        uuid id PK
+        uuid inbox_event_id FK
+        bytea key_hmac
+        int key_version
     }
     card_data_rejections {
         uuid id PK

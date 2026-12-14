@@ -9,6 +9,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CloudNative.CloudEvents" />
+    <PackageReference Include="CloudNative.CloudEvents.SystemTextJson" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
@@ -34,6 +36,8 @@
     <Compile Include="../HookR.Storage.Tests/PostgresFixture.cs" Link="Shared/PostgresFixture.cs" />
     <None Include="../../src/HookR.Storage.Postgres/Roles/create-roles.sql" Link="Roles/create-roles.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../fixtures/verifiers/github/*.json" LinkBase="fixtures/verifiers/github" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/verifiers/stripe/**/*.json" LinkBase="fixtures/verifiers/stripe" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/verifiers/standard-webhooks/*.json" LinkBase="fixtures/verifiers/standard-webhooks" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

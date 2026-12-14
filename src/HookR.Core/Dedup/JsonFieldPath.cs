@@ -36,6 +36,12 @@ public sealed partial class JsonFieldPath
         return true;
     }
 
+    /// <summary>Parses a path that must be valid, such as a constant.</summary>
+    /// <param name="text">The path, for example <c>$.id</c>.</param>
+    /// <exception cref="ArgumentException"><paramref name="text"/> is not a valid path.</exception>
+    public static JsonFieldPath Parse(string text) =>
+        TryParse(text, out var path) ? path! : throw new ArgumentException($"'{text}' is not a valid JSON field path.", nameof(text));
+
     /// <summary>
     /// Reads the field as text: a string's value, or a number's JSON text. Returns null when the body is not JSON, the
     /// field is missing, or the value is an object, array, boolean, or null.

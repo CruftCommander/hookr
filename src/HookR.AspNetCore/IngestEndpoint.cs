@@ -1,6 +1,10 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
+using HookR.Core.Compliance;
+using HookR.Core.Dedup;
+using HookR.Core.Envelope;
 using HookR.Core.Storage;
 using HookR.Core.Verification;
 using Microsoft.AspNetCore.Http;
@@ -11,14 +15,18 @@ namespace HookR.AspNetCore;
 
 /// <summary>
 /// <c>POST /hooks/{source}</c> (plan, Request flow, steps 1-4): read the body once under the source's cap, verify it,
-/// answer a Slack URL check, otherwise store it and return <c>202 Accepted</c>. An unknown source and a failed
-/// verification get the same empty <c>401</c>, so a caller cannot tell which sources exist.
+/// answer a Slack URL check, refuse a body that holds a card number, otherwise store it as a CloudEvents envelope and
+/// return <c>202 Accepted</c>. An unknown source and a failed verification get the same empty <c>401</c>, so a caller
+/// cannot tell which sources exist; every other error is RFC 9457 Problem Details.
 /// </summary>
-internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, TimeProvider timeProvider, ILogger<IngestEndpoint> logger)
+internal sealed class IngestEndpoint(
+    SourceRegistry sources,
+    IInboxStore inbox,
+    ICardDataRejectionStore rejections,
+    IngestMetrics metrics,
+    TimeProvider timeProvider,
+    ILogger<IngestEndpoint> logger)
 {
-    /// <summary>Envelope schema version written with each row; M3c-03 defines the envelope.</summary>
-    internal const int EnvelopeVersion = 1;
-
     private const int MaxLoggedSourceLength = 100;
     private const int MaxMediaTypeLength = 100;
     private const string OctetStream = "application/octet-stream";
@@ -38,7 +46,10 @@ internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, 
         if (body is null)
         {
             IngestLog.Rejected(logger, source.Name, "BodyTooLarge", correlationId);
-            return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+            return Results.Problem(
+                statusCode: StatusCodes.Status413PayloadTooLarge,
+                title: "Payload Too Large",
+                detail: "The request body is larger than this source accepts.");
         }
 
         var request = new WebhookRequest(body, Headers(context.Request), null);
@@ -54,7 +65,19 @@ internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, 
             return Results.Text(challenge, "text/plain");
         }
 
-        var inboxEvent = ToInboxEvent(source, request, context.Request.ContentType);
+        var receivedAt = timeProvider.GetUtcNow();
+        var bodySha256 = SHA256.HashData(body);
+        var keys = source.DedupKeys.Extract(request, bodySha256);
+
+        // Before the first payload write: a body holding a card number is never stored (plan, Compliance).
+        var card = CardNumberDetector.Scan(body, source.CardDetectionExcludedPaths);
+        if (card.Detected)
+        {
+            await RejectCardDataAsync(source, keys, card, receivedAt, correlationId, cancellationToken).ConfigureAwait(false);
+            return Results.StatusCode(StatusCodes.Status202Accepted);
+        }
+
+        var inboxEvent = ToInboxEvent(source, request, context.Request.ContentType, receivedAt, bodySha256, keys);
         var accepted = await inbox.AcceptAsync(inboxEvent, [], cancellationToken).ConfigureAwait(false);
         IngestLog.Stored(logger, accepted == AcceptResult.Accepted ? "accepted" : "duplicate", source.Name, inboxEvent.Id, correlationId);
         return Results.StatusCode(StatusCodes.Status202Accepted);
@@ -126,26 +149,62 @@ internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, 
         return false;
     }
 
-    private InboxEvent ToInboxEvent(Source source, WebhookRequest request, string? contentType)
+    private async Task RejectCardDataAsync(
+        Source source,
+        DedupKeys keys,
+        CardDetectionResult card,
+        DateTimeOffset rejectedAt,
+        string correlationId,
+        CancellationToken cancellationToken)
     {
-        var receivedAt = timeProvider.GetUtcNow();
-        var bodySha256 = SHA256.HashData(request.Body.Span);
-        var keys = source.DedupKeys.Extract(request, bodySha256);
-        return new InboxEvent(
+        var rejection = new CardDataRejection(
+            Guid.CreateVersion7(rejectedAt),
+            source.Name,
+            keys.Primary.StartsWith(DedupKeys.BodyHashPrefix, StringComparison.Ordinal) ? null : keys.Primary,
+            keys.Primary,
+            card.FieldPath!,
+            card.ReasonCode!,
+            rejectedAt);
+        await rejections.RecordAsync(rejection, cancellationToken).ConfigureAwait(false);
+        metrics.CardDataRejected(source.Name);
+        IngestLog.CardDataRejected(logger, source.Name, card.FieldPath!, rejection.Id, correlationId);
+    }
+
+    private InboxEvent ToInboxEvent(
+        Source source,
+        WebhookRequest request,
+        string? contentType,
+        DateTimeOffset receivedAt,
+        byte[] bodySha256,
+        DedupKeys keys)
+    {
+        var envelope = EnvelopeFactory.Create(
             Guid.CreateVersion7(receivedAt),
+            source.Name,
+            source.Metadata.Read(request),
+            receivedAt,
+            MediaType(contentType),
+            Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity ? activity.Id : null,
+            source.ResourceVersionPath?.ReadScalar(request.Body),
+            request.Body);
+        var subjectValues = source.SubjectKeyPaths.Select(path => path.ReadScalar(request.Body)).OfType<string>().ToList();
+
+        return new InboxEvent(
+            envelope.Id,
             source.Name,
             keys.Primary,
             bodySha256,
             receivedAt,
-            EnvelopeVersion,
-            Type: $"{source.Name}.webhook", // TODO(M3c-03): the provider's event type.
-            Subject: null,
-            Time: receivedAt,
-            DataContentType: MediaType(contentType),
-            Extensions: new Dictionary<string, string>(),
-            Payload: request.Body)
+            CloudEventEnvelope.SchemaVersion,
+            envelope.Type,
+            envelope.Subject,
+            envelope.Time,
+            envelope.DataContentType,
+            envelope.Extensions,
+            envelope.Data)
         {
             SecondaryDedupKey = keys.Secondary,
+            SubjectKeys = subjectValues.Count == 0 ? [] : sources.SubjectKeyHasher!.Hash(subjectValues),
         };
     }
 

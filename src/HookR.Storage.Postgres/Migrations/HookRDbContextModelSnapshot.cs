@@ -276,6 +276,50 @@ namespace HookR.Storage.Postgres.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HookR.Storage.Postgres.Entities.SubjectKeyRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("InboxEventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("inbox_event_id");
+
+                    b.Property<byte[]>("KeyHmac")
+                        .IsRequired()
+                        .HasColumnType("bytea")
+                        .HasColumnName("key_hmac");
+
+                    b.Property<int>("KeyVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("key_version");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_subject_keys");
+
+                    b.HasIndex("InboxEventId")
+                        .HasDatabaseName("ix_subject_keys_inbox_event_fk");
+
+                    b.HasIndex("TenantId", "KeyHmac")
+                        .HasDatabaseName("ix_subject_keys_hmac");
+
+                    b.ToTable("subject_keys", (string)null);
+                });
+
             modelBuilder.Entity("HookR.Storage.Postgres.Entities.OutboxDeliveryRow", b =>
                 {
                     b.HasOne("HookR.Storage.Postgres.Entities.InboxEventRow", null)
@@ -284,6 +328,16 @@ namespace HookR.Storage.Postgres.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_outbox_deliveries_inbox_events");
+                });
+
+            modelBuilder.Entity("HookR.Storage.Postgres.Entities.SubjectKeyRow", b =>
+                {
+                    b.HasOne("HookR.Storage.Postgres.Entities.InboxEventRow", null)
+                        .WithMany()
+                        .HasForeignKey("InboxEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_subject_keys_inbox_events");
                 });
 #pragma warning restore 612, 618
         }

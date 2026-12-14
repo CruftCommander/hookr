@@ -34,6 +34,13 @@ public sealed class IngestFixture : IAsyncLifetime
 
     public string StripeSecret { get; } = "whsec_" + Signing.NewSecret();
 
+    public byte[] StandardKey { get; } = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+
+    public byte[] SubjectKey { get; } = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+
+    /// <summary>Every event the host handed to the inbox store, so a test can inspect the envelope it built.</summary>
+    public CapturingInboxStore Captured { get; private set; } = null!;
+
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
@@ -51,7 +58,12 @@ public sealed class IngestFixture : IAsyncLifetime
             ["HookR:Sources:stripe:Scheme"] = "stripe",
             ["HookR:Sources:stripe:Secrets:0:Value"] = StripeSecret,
             ["HookR:Sources:standard:Scheme"] = "standard-webhooks",
-            ["HookR:Sources:standard:Secrets:0:Value"] = "whsec_" + Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
+            ["HookR:Sources:standard:Secrets:0:Value"] = "whsec_" + Convert.ToBase64String(StandardKey),
+            ["HookR:Sources:stripe:SubjectKeyPaths:0"] = "$.data.object.customer_email",
+            ["HookR:Sources:stripe:ResourceVersionJsonPath"] = "$.data.object.updated",
+            ["HookR:Sources:stripe:CardDetectionExcludedPaths:0"] = "$.data.object.reference",
+            ["HookR:SubjectKeys:CurrentVersion"] = "1",
+            ["HookR:SubjectKeys:Keys:1"] = Convert.ToBase64String(SubjectKey),
             ["HookR:Sources:generic:Scheme"] = "generic-hmac",
             ["HookR:Sources:generic:Secrets:0:Value"] = Signing.NewSecret(),
             ["HookR:Sources:generic:GenericHmac:SignatureHeader"] = "X-Signature",
@@ -59,11 +71,13 @@ public sealed class IngestFixture : IAsyncLifetime
             ["HookR:Sources:spy:Scheme"] = "spy",
             ["HookR:Sources:spy:Secrets:0:Value"] = Signing.NewSecret(),
             ["HookR:Sources:spy:MaxBodyBytes"] = SpyCap.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        });
+        },
+        services => services.CaptureInboxEvents());
         _ = Factory.Server; // start the host now, so startup failures surface here
+        Captured = Factory.Services.GetRequiredService<CapturingInboxStore>();
     }
 
-    public WebApplicationFactory<Program> Create(IDictionary<string, string?> settings) =>
+    public WebApplicationFactory<Program> Create(IDictionary<string, string?> settings, Action<IServiceCollection>? configure = null) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -73,6 +87,7 @@ public sealed class IngestFixture : IAsyncLifetime
                 services.AddSingleton<TimeProvider>(Clock);
                 services.AddSingleton<VerifierProvider>(Spy);
                 services.AddSingleton<ILoggerProvider>(Logs);
+                configure?.Invoke(services);
             });
         });
 

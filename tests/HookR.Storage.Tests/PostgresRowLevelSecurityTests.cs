@@ -85,12 +85,33 @@ public sealed class PostgresRowLevelSecurityTests(PostgresFixture fixture) : ICl
     }
 
     [Fact]
+    public async Task Tenant_B_sees_none_of_tenant_A_erasure_index_rows()
+    {
+        var store = new PostgresInboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase("tenant-a", "hookr")));
+        var inboxEvent = StorageContractTests.NewEvent() with { SubjectKeys = [new HookR.Core.Erasure.SubjectKey(new byte[32], 1)] };
+        (await store.AcceptAsync(inboxEvent, [], Ct)).ShouldBe(AcceptResult.Accepted);
+        await using var app = await OpenAsync(fixture.ConnectionString);
+
+        await using (await app.BeginTransactionAsync(Ct))
+        {
+            await SetTenantAsync(app, "tenant-a");
+            (await CountAsync(app, "subject_keys")).ShouldBeGreaterThan(0);
+        }
+
+        await using (await app.BeginTransactionAsync(Ct))
+        {
+            await SetTenantAsync(app, "tenant-b");
+            (await CountAsync(app, "subject_keys")).ShouldBe(0);
+        }
+    }
+
+    [Fact]
     public async Task Every_HookR_table_enables_and_forces_row_level_security()
     {
         await using var admin = await OpenAsync(fixture.AdminConnectionString);
         await using var command = new NpgsqlCommand("""
             SELECT relname || ':' || relrowsecurity || ':' || relforcerowsecurity
-            FROM pg_class WHERE relname IN ('inbox_events', 'outbox_deliveries', 'card_data_rejections') ORDER BY 1
+            FROM pg_class WHERE relname IN ('inbox_events', 'outbox_deliveries', 'card_data_rejections', 'subject_keys') ORDER BY 1
             """, admin);
         await using var reader = await command.ExecuteReaderAsync(Ct);
         var rows = new List<string>();
@@ -99,7 +120,7 @@ public sealed class PostgresRowLevelSecurityTests(PostgresFixture fixture) : ICl
             rows.Add(reader.GetString(0));
         }
 
-        rows.ShouldBe(["card_data_rejections:true:true", "inbox_events:true:true", "outbox_deliveries:true:true"]);
+        rows.ShouldBe(["card_data_rejections:true:true", "inbox_events:true:true", "outbox_deliveries:true:true", "subject_keys:true:true"]);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
