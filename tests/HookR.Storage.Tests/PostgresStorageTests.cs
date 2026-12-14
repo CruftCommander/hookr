@@ -21,15 +21,16 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
             new SingleTenantDatabaseResolver(new TenantDatabase(TenantId, "hookr")));
     }
 
+    // Checks read as the migrator, which bypasses row-level security, so they see what was really written.
     protected override async Task<int> CountInboxRowsAsync(Guid inboxEventId)
     {
-        await using var context = new HookRDbContext(fixture.Options());
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
         return await context.InboxEvents.CountAsync(e => e.Id == inboxEventId && e.TenantId == TenantId, Ct);
     }
 
     protected override async Task<IReadOnlyList<OutboxDelivery>> ReadOutboxRowsAsync(Guid inboxEventId)
     {
-        await using var context = new HookRDbContext(fixture.Options());
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
         var rows = await context.OutboxDeliveries.Where(d => d.InboxEventId == inboxEventId && d.TenantId == TenantId).ToListAsync(Ct);
         return [.. rows.Select(r => new OutboxDelivery(
             r.Id, r.InboxEventId, r.SubscriptionId, r.State, r.AttemptCount, r.NextAttemptAt, r.LeaseExpiresAt,
@@ -48,7 +49,7 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
 
         await CreateInboxStore().AcceptAsync(inboxEvent, [], Ct);
 
-        await using var context = new HookRDbContext(fixture.Options());
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
         var row = await context.InboxEvents.SingleAsync(e => e.Id == inboxEvent.Id, Ct);
         row.Payload.ShouldBe(inboxEvent.Payload.ToArray());
         row.BodySha256.ShouldBe(inboxEvent.BodySha256.ToArray());
@@ -92,7 +93,7 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants"]);
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants", "_RowLevelSecurity"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")
@@ -127,6 +128,7 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         script.ShouldContain("DROP TABLE inbox_events");
         script.ShouldContain("DROP TABLE card_data_rejections");
         script.ShouldContain("REVOKE ALL ON inbox_events FROM hookr_app");
+        script.ShouldContain("DROP POLICY tenant_isolation ON inbox_events");
     }
 
     [Fact]

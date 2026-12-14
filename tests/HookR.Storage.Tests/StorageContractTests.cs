@@ -126,7 +126,7 @@ public abstract class StorageContractTests
         await Should.ThrowAsync<ArgumentNullException>(() => store.AcceptAsync(NewEvent(), null!, CancellationToken.None));
     }
 
-    protected static InboxEvent NewEvent()
+    protected internal static InboxEvent NewEvent()
     {
         byte[] payload = "{\"action\":\"opened\"}"u8.ToArray();
         return new InboxEvent(
