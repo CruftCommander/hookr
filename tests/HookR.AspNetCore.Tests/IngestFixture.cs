@@ -32,6 +32,8 @@ public sealed class IngestFixture : IAsyncLifetime
 
     public string SlackSecret { get; } = Signing.NewSecret();
 
+    public string StripeSecret { get; } = "whsec_" + Signing.NewSecret();
+
     public WebApplicationFactory<Program> Factory { get; private set; } = null!;
 
     public async ValueTask InitializeAsync()
@@ -47,7 +49,7 @@ public sealed class IngestFixture : IAsyncLifetime
             ["HookR:Sources:shopify:Scheme"] = "shopify",
             ["HookR:Sources:shopify:Secrets:0:Value"] = Signing.NewSecret(),
             ["HookR:Sources:stripe:Scheme"] = "stripe",
-            ["HookR:Sources:stripe:Secrets:0:Value"] = "whsec_" + Signing.NewSecret(),
+            ["HookR:Sources:stripe:Secrets:0:Value"] = StripeSecret,
             ["HookR:Sources:standard:Scheme"] = "standard-webhooks",
             ["HookR:Sources:standard:Secrets:0:Value"] = "whsec_" + Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)),
             ["HookR:Sources:generic:Scheme"] = "generic-hmac",

@@ -20,17 +20,8 @@ internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, 
     internal const int EnvelopeVersion = 1;
 
     private const int MaxLoggedSourceLength = 100;
-    private const int MaxDedupKeyLength = 200;
     private const int MaxMediaTypeLength = 100;
     private const string OctetStream = "application/octet-stream";
-
-    // TODO(M3c-02): placeholder dedup keys. A provider id header when the scheme has one, otherwise the body hash.
-    private static readonly Dictionary<string, string> DeliveryIdHeaders = new(StringComparer.Ordinal)
-    {
-        ["github"] = "X-GitHub-Delivery",
-        ["shopify"] = "X-Shopify-Webhook-Id",
-        ["standard-webhooks"] = "webhook-id",
-    };
 
     public async Task<IResult> HandleAsync(HttpContext context, string sourceName)
     {
@@ -63,7 +54,7 @@ internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, 
             return Results.Text(challenge, "text/plain");
         }
 
-        var inboxEvent = ToInboxEvent(source, body, request.Headers, context.Request.ContentType);
+        var inboxEvent = ToInboxEvent(source, request, context.Request.ContentType);
         var accepted = await inbox.AcceptAsync(inboxEvent, [], cancellationToken).ConfigureAwait(false);
         IngestLog.Stored(logger, accepted == AcceptResult.Accepted ? "accepted" : "duplicate", source.Name, inboxEvent.Id, correlationId);
         return Results.StatusCode(StatusCodes.Status202Accepted);
@@ -135,14 +126,15 @@ internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, 
         return false;
     }
 
-    private InboxEvent ToInboxEvent(Source source, byte[] body, IReadOnlyDictionary<string, string> headers, string? contentType)
+    private InboxEvent ToInboxEvent(Source source, WebhookRequest request, string? contentType)
     {
         var receivedAt = timeProvider.GetUtcNow();
-        var bodySha256 = SHA256.HashData(body);
+        var bodySha256 = SHA256.HashData(request.Body.Span);
+        var keys = source.DedupKeys.Extract(request, bodySha256);
         return new InboxEvent(
             Guid.CreateVersion7(receivedAt),
             source.Name,
-            DedupKey(source, headers, bodySha256),
+            keys.Primary,
             bodySha256,
             receivedAt,
             EnvelopeVersion,
@@ -151,15 +143,11 @@ internal sealed class IngestEndpoint(SourceRegistry sources, IInboxStore inbox, 
             Time: receivedAt,
             DataContentType: MediaType(contentType),
             Extensions: new Dictionary<string, string>(),
-            Payload: body);
+            Payload: request.Body)
+        {
+            SecondaryDedupKey = keys.Secondary,
+        };
     }
-
-    private static string DedupKey(Source source, IReadOnlyDictionary<string, string> headers, byte[] bodySha256) =>
-        DeliveryIdHeaders.TryGetValue(source.Options.Scheme, out var header)
-        && headers.TryGetValue(header, out var id)
-        && id.Length is > 0 and <= MaxDedupKeyLength // TODO(M3c-02): dedup keys per scheme replace this.
-            ? id
-            : "sha256:" + Convert.ToHexStringLower(bodySha256);
 
     private static string MediaType(string? contentType) =>
         MediaTypeHeaderValue.TryParse(contentType, out var parsed) && parsed.MediaType.Length <= MaxMediaTypeLength

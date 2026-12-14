@@ -116,7 +116,7 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).ShouldHaveSingleItem().ShouldEndWith("_InitialSchema");
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_SecondaryDedupKey"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT TABLE_NAME AS [Value] FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo' ORDER BY 1")
@@ -142,7 +142,7 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
     {
         await using var context = new HookRDbContext(fixture.Options());
         var migrator = context.GetService<IMigrator>();
-        var applied = (await context.Database.GetAppliedMigrationsAsync(Ct)).Single();
+        var applied = (await context.Database.GetAppliedMigrationsAsync(Ct)).Last();
 
         var script = migrator.GenerateScript(fromMigration: applied, toMigration: Migration.InitialDatabase);
 

@@ -9,7 +9,7 @@ namespace HookR.Storage.SqlServer;
 
 /// <summary>
 /// <see cref="IInboxStore"/> on SQL Server. One transaction sets the tenant, inserts the inbox row, then inserts one
-/// outbox row per subscription; a dedup-index violation rolls it all back and reports a duplicate.
+/// outbox row per subscription; a violation of either dedup index rolls it all back and reports a duplicate.
 /// </summary>
 public sealed class SqlServerInboxStore(IDbContextFactory<HookRDbContext> contextFactory, ITenantDatabaseResolver tenantResolver)
     : IInboxStore
@@ -71,7 +71,8 @@ public sealed class SqlServerInboxStore(IDbContextFactory<HookRDbContext> contex
 
     private static bool IsDuplicate(DbUpdateException exception) =>
         exception.InnerException is SqlException { Number: DuplicateKeyInUniqueIndex or DuplicateKeyInUniqueConstraint } sql
-        && sql.Message.Contains($"'{HookRDbContext.DedupIndexName}'", StringComparison.Ordinal);
+        && (sql.Message.Contains($"'{HookRDbContext.DedupIndexName}'", StringComparison.Ordinal)
+            || sql.Message.Contains($"'{HookRDbContext.SecondaryDedupIndexName}'", StringComparison.Ordinal));
 
     private static InboxEventRow ToRow(InboxEvent inboxEvent, string tenantId) => new()
     {
@@ -79,6 +80,7 @@ public sealed class SqlServerInboxStore(IDbContextFactory<HookRDbContext> contex
         TenantId = tenantId,
         Source = inboxEvent.Source,
         DedupKey = inboxEvent.DedupKey,
+        SecondaryDedupKey = inboxEvent.SecondaryDedupKey,
         BodySha256 = inboxEvent.BodySha256.ToArray(),
         ReceivedAt = inboxEvent.ReceivedAt.ToUniversalTime(),
         EnvelopeVersion = inboxEvent.EnvelopeVersion,

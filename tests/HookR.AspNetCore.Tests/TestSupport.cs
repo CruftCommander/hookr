@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using HookR.Core.Dedup;
 using HookR.Core.Verification;
 using Microsoft.Extensions.Logging;
 
@@ -16,6 +17,8 @@ public sealed class SpyVerifierProvider : VerifierProvider
     public override string Scheme => "spy";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new SpyVerifier(this);
+
+    public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new GenericHmacDedupKeyExtractor(null, null);
 
     private sealed class SpyVerifier(SpyVerifierProvider owner) : IWebhookVerifier
     {
@@ -77,6 +80,9 @@ public static class Signing
 
     public static string Slack(string secret, long timestamp, string body) =>
         "v0=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"v0:{timestamp}:{body}")));
+
+    public static string Stripe(string secret, long timestamp, string body) =>
+        $"t={timestamp},v1=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{timestamp}.{body}")));
 
     public static string GitHub(string secret, string body) =>
         "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(body)));

@@ -19,7 +19,8 @@ One row per accepted webhook. Written once at ingest and never updated in v0.1.0
 | `id` | `uuid` | `uniqueidentifier` | No | Primary key; also the CloudEvents `id` and the idempotency key of the event's deliveries |
 | `tenant_id` | `varchar(64)` | `nvarchar(64)` | No | Tenant; set from `ITenantDatabaseResolver`, filtered by row-level security |
 | `source` | `varchar(100)` | `nvarchar(100)` | No | Configured source name from `POST /hooks/{source}`; also the CloudEvents `source` suffix |
-| `dedup_key` | `varchar(200)` | `nvarchar(200)` | No | Provider event id (for example `X-GitHub-Delivery`), or `sha256:` and the body hash for a source that opts into the fallback |
+| `dedup_key` | `varchar(200)` | `nvarchar(200)` | No | Provider event id (for example `X-GitHub-Delivery`), or `sha256:` and the body hash when the request carries no usable id ([ADR 0005](adr/0005-deduplication-keys.md)) |
+| `secondary_dedup_key` | `varchar(200)` | `nvarchar(200)` | Yes | A second unique key: `sha256:` and the body hash for GitHub and Shopify, whose signature does not cover the delivery id; null for other sources |
 | `body_sha256` | `bytea` (32 bytes) | `binary(32)` | No | SHA-256 of the raw body, stored for every event |
 | `received_at` | `timestamptz` | `datetimeoffset(6)` | No | When HookR accepted the request (application `TimeProvider`) |
 | `envelope_version` | `integer` | `int` | No | Envelope schema version the row was written with, so an old event still replays |
@@ -36,6 +37,7 @@ Indexes:
 | --- | --- | --- |
 | Primary key | `id` | PostgreSQL: B-tree; SQL Server: nonclustered |
 | `ux_inbox_events_dedup` | `tenant_id`, `source`, `dedup_key` | Unique; a duplicate insert fails here and the store returns `Duplicate` |
+| `ux_inbox_events_dedup_secondary` | `tenant_id`, `source`, `secondary_dedup_key` where `secondary_dedup_key` is not null | Unique, filtered; a duplicate fails here too, and the store returns `Duplicate` |
 | `ix_inbox_events_received` | `tenant_id`, `received_at` | SQL Server: the clustered index; serves the events search by time range |
 | `ix_inbox_events_type` | `tenant_id`, `source`, `ce_type`, `received_at` | Events search and replay by filter |
 

@@ -1,10 +1,16 @@
+using HookR.Core.Dedup;
 using HookR.Core.Verification;
 using Microsoft.Extensions.Options;
 
 namespace HookR.AspNetCore;
 
-/// <summary>A configured source, ready to verify: its verifier and its parsed secrets.</summary>
-internal sealed record Source(string Name, SourceOptions Options, IWebhookVerifier Verifier, IReadOnlyList<SigningSecret> Secrets);
+/// <summary>A configured source, ready to verify: its verifier, its parsed secrets, and its dedup key extractor.</summary>
+internal sealed record Source(
+    string Name,
+    SourceOptions Options,
+    IWebhookVerifier Verifier,
+    IReadOnlyList<SigningSecret> Secrets,
+    IDedupKeyExtractor DedupKeys);
 
 /// <summary>
 /// The configured sources, built once from validated options. <see cref="SourceOptionsValidator"/> has already run, so
@@ -26,7 +32,8 @@ internal sealed class SourceRegistry
                     entry.Key,
                     entry.Value,
                     provider.Create(entry.Value, timeProvider),
-                    [.. entry.Value.Secrets.Select(provider.ToSecret)]);
+                    [.. entry.Value.Secrets.Select(provider.ToSecret)],
+                    provider.CreateDedupKeyExtractor(entry.Value));
             },
             StringComparer.Ordinal);
     }

@@ -72,6 +72,33 @@ public abstract class StorageContractTests
     }
 
     [Fact]
+    public async Task A_second_accept_with_the_same_secondary_key_returns_Duplicate_and_writes_nothing()
+    {
+        var store = CreateInboxStore();
+        var first = NewEvent() with { SecondaryDedupKey = "sha256:" + Guid.NewGuid().ToString("N") };
+        await store.AcceptAsync(first, [], CancellationToken.None);
+        var resent = NewEvent() with { SecondaryDedupKey = first.SecondaryDedupKey };
+
+        var result = await store.AcceptAsync(resent, [Guid.CreateVersion7()], CancellationToken.None);
+
+        result.ShouldBe(AcceptResult.Duplicate);
+        (await CountInboxRowsAsync(resent.Id)).ShouldBe(0);
+        (await ReadOutboxRowsAsync(resent.Id)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Events_without_a_secondary_key_do_not_clash_on_it()
+    {
+        var store = CreateInboxStore();
+        var first = NewEvent();
+        var second = NewEvent();
+
+        (await store.AcceptAsync(first, [], CancellationToken.None)).ShouldBe(AcceptResult.Accepted);
+        (await store.AcceptAsync(second, [], CancellationToken.None)).ShouldBe(AcceptResult.Accepted);
+        first.SecondaryDedupKey.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task The_same_dedup_key_from_another_source_is_a_different_event()
     {
         var store = CreateInboxStore();

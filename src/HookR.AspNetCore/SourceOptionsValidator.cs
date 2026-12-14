@@ -70,6 +70,11 @@ public sealed partial class SourceOptionsValidator(IEnumerable<VerifierProvider>
             yield return $"Source '{sourceName}': {failure}";
         }
 
+        foreach (var failure in provider.ValidateDedup(source))
+        {
+            yield return $"Source '{sourceName}': {failure}";
+        }
+
         var verifierError = TryCreate(provider, source);
         if (verifierError is not null)
         {
