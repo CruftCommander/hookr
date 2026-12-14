@@ -451,16 +451,7 @@
         "contentHash": "zyXIA630BG8DQnWzzS6WATjnnzXdelvJaW9U/qajt+09JV7Xvu8YuvQdwLldmPF4W5jYS76811eGcDdXxGYmfw=="
       },
       "hookr.core": {
-        "type": "Project",
-        "dependencies": {
-          "CloudNative.CloudEvents": "[2.9.0, )"
-        }
-      },
-      "CloudNative.CloudEvents": {
-        "type": "CentralTransitive",
-        "requested": "[2.9.0, )",
-        "resolved": "2.9.0",
-        "contentHash": "Qh8/MS3YBI78Q5+AVXN/hNQZkhFW5OyDHdn4Wi05ZzlylKOsTypBiQQ1u0U8iOZ24HMe8Hc0VH2CIwnY4YTGEA=="
+        "type": "Project"
       },
       "Microsoft.EntityFrameworkCore.Relational": {
         "type": "CentralTransitive",
