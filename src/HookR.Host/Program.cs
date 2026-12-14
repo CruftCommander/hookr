@@ -16,8 +16,10 @@ builder.Services.AddDbContextFactory<HookRDbContext>((services, options) =>
 builder.Services.AddSingleton<ITenantDatabaseResolver>(services => new SingleTenantDatabaseResolver(
     new TenantDatabase(services.GetRequiredService<IConfiguration>()["HookR:TenantId"] ?? "default", "HookR")));
 builder.Services.AddSingleton<IInboxStore, PostgresInboxStore>();
+builder.Services.AddSingleton<ICardDataRejectionStore, PostgresCardDataRejectionStore>();
 
 var app = builder.Build();
+app.UseExceptionHandler(); // unhandled errors become Problem Details, with no exception detail
 app.MapWebhooks();
 await app.RunAsync().ConfigureAwait(false);
 

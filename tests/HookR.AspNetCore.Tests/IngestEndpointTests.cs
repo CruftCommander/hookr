@@ -6,6 +6,7 @@ using Shouldly;
 namespace HookR.AspNetCore.Tests;
 
 [Trait("Category", "Integration")]
+[Collection(HostTests.Name)]
 public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<IngestFixture>
 {
     [Fact]

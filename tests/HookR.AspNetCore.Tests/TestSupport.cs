@@ -2,7 +2,11 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using HookR.Core.Dedup;
+using HookR.Core.Envelope;
+using HookR.Core.Storage;
 using HookR.Core.Verification;
+using HookR.Storage.Postgres;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace HookR.AspNetCore.Tests;
@@ -19,6 +23,8 @@ public sealed class SpyVerifierProvider : VerifierProvider
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new SpyVerifier(this);
 
     public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new GenericHmacDedupKeyExtractor(null, null);
+
+    public override IEventMetadataReader CreateEventMetadataReader(SourceOptions source) => new GenericHmacEventMetadataReader(null, null);
 
     private sealed class SpyVerifier(SpyVerifierProvider owner) : IWebhookVerifier
     {
@@ -84,6 +90,45 @@ public static class Signing
     public static string Stripe(string secret, long timestamp, string body) =>
         $"t={timestamp},v1=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes($"{timestamp}.{body}")));
 
+    public static string StandardWebhooks(byte[] key, string id, long timestamp, byte[] body)
+    {
+        var signed = Encoding.UTF8.GetBytes($"{id}.{timestamp}.").Concat(body).ToArray();
+        return "v1," + Convert.ToBase64String(HMACSHA256.HashData(key, signed));
+    }
+
     public static string GitHub(string secret, string body) =>
         "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(body)));
+}
+
+/// <summary>Passes every event to PostgreSQL and keeps a copy, so a test can read the envelope the host built.</summary>
+public sealed class CapturingInboxStore(PostgresInboxStore inner) : IInboxStore
+{
+    private readonly ConcurrentQueue<InboxEvent> _events = new();
+
+    public IReadOnlyList<InboxEvent> Events => [.. _events];
+
+    public Task<AcceptResult> AcceptAsync(InboxEvent inboxEvent, IReadOnlyList<Guid> subscriptionIds, CancellationToken cancellationToken)
+    {
+        _events.Enqueue(inboxEvent);
+        return inner.AcceptAsync(inboxEvent, subscriptionIds, cancellationToken);
+    }
+}
+
+/// <summary>A store that fails, to prove an unhandled error becomes Problem Details with nothing leaked.</summary>
+public sealed class FailingInboxStore : IInboxStore
+{
+    public const string Secret = "do-not-leak-0f3c";
+
+    public Task<AcceptResult> AcceptAsync(InboxEvent inboxEvent, IReadOnlyList<Guid> subscriptionIds, CancellationToken cancellationToken) =>
+        throw new InvalidOperationException("store failed: " + Secret);
+}
+
+public static class TestServices
+{
+    public static void CaptureInboxEvents(this IServiceCollection services)
+    {
+        services.AddSingleton<PostgresInboxStore>();
+        services.AddSingleton<CapturingInboxStore>();
+        services.AddSingleton<IInboxStore>(provider => provider.GetRequiredService<CapturingInboxStore>());
+    }
 }

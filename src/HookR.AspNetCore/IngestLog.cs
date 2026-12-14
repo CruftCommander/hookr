@@ -23,4 +23,8 @@ internal static partial class IngestLog
     [LoggerMessage(EventId = 1004, Level = LogLevel.Warning,
         Message = "Source {Source} has ReplayProtection = None: a captured request can be replayed until its secret is rotated")]
     public static partial void NoReplayProtection(ILogger logger, string source);
+
+    [LoggerMessage(EventId = 1005, Level = LogLevel.Warning,
+        Message = "Webhook refused, body holds a card number: source {Source}, field {FieldPath}, rejection {RejectionId}, correlation {CorrelationId}")]
+    public static partial void CardDataRejected(ILogger logger, string source, string fieldPath, Guid rejectionId, string correlationId);
 }

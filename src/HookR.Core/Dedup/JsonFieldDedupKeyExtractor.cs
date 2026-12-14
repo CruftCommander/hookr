@@ -28,6 +28,5 @@ public abstract class JsonFieldDedupKeyExtractor : IDedupKeyExtractor
     }
 
     /// <summary>Parses a path that is known to be valid.</summary>
-    protected static JsonFieldPath Path(string text) =>
-        JsonFieldPath.TryParse(text, out var path) ? path! : throw new ArgumentException($"'{text}' is not a valid JSON field path.", nameof(text));
+    protected static JsonFieldPath Path(string text) => JsonFieldPath.Parse(text);
 }

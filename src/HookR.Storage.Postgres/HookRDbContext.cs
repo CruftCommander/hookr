@@ -25,6 +25,8 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
 
     internal DbSet<CardDataRejectionRow> CardDataRejections => Set<CardDataRejectionRow>();
 
+    internal DbSet<SubjectKeyRow> SubjectKeys => Set<SubjectKeyRow>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -105,6 +107,25 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
             rejection.Property(r => r.RejectedAt).HasColumnName("rejected_at");
 
             rejection.HasIndex(r => new { r.TenantId, r.RejectedAt }).HasDatabaseName("ix_card_data_rejections_at");
+        });
+
+        modelBuilder.Entity<SubjectKeyRow>(subject =>
+        {
+            subject.ToTable("subject_keys");
+            subject.HasKey(k => k.Id).HasName("pk_subject_keys");
+            subject.Property(k => k.Id).HasColumnName("id");
+            subject.Property(k => k.TenantId).HasColumnName("tenant_id").HasMaxLength(64);
+            subject.Property(k => k.InboxEventId).HasColumnName("inbox_event_id");
+            subject.Property(k => k.KeyHmac).HasColumnName("key_hmac");
+            subject.Property(k => k.KeyVersion).HasColumnName("key_version");
+            subject.Property(k => k.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+
+            subject.HasOne<InboxEventRow>().WithMany().HasForeignKey(k => k.InboxEventId)
+                .HasConstraintName("fk_subject_keys_inbox_events").OnDelete(DeleteBehavior.Restrict);
+
+            // Erasure finds an event's rows by HMAC; the second index backs the foreign key.
+            subject.HasIndex(k => new { k.TenantId, k.KeyHmac }).HasDatabaseName("ix_subject_keys_hmac");
+            subject.HasIndex(k => k.InboxEventId).HasDatabaseName("ix_subject_keys_inbox_event_fk");
         });
     }
 }

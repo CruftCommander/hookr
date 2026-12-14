@@ -9,7 +9,7 @@ namespace HookR.Storage.SqlServer;
 
 /// <summary>
 /// <see cref="IInboxStore"/> on SQL Server. One transaction sets the tenant, inserts the inbox row, then inserts one
-/// outbox row per subscription; a violation of either dedup index rolls it all back and reports a duplicate.
+/// erasure-index row per subject key and one outbox row per subscription; a violation of either dedup index rolls it all back and reports a duplicate.
 /// </summary>
 public sealed class SqlServerInboxStore(IDbContextFactory<HookRDbContext> contextFactory, ITenantDatabaseResolver tenantResolver)
     : IInboxStore
@@ -48,7 +48,19 @@ public sealed class SqlServerInboxStore(IDbContextFactory<HookRDbContext> contex
                     return AcceptResult.Duplicate;
                 }
 
-                // Written after the inbox row, so its foreign key holds; the idempotency key at ingest is the event id.
+                // Written after the inbox row, so their foreign keys hold; the idempotency key at ingest is the event id.
+                foreach (var subjectKey in inboxEvent.SubjectKeys)
+                {
+                    context.SubjectKeys.Add(new SubjectKeyRow
+                    {
+                        Id = Guid.CreateVersion7(),
+                        TenantId = tenant.TenantId,
+                        InboxEventId = inboxEvent.Id,
+                        KeyHmac = subjectKey.Hmac.ToArray(),
+                        KeyVersion = subjectKey.KeyVersion,
+                    });
+                }
+
                 foreach (var subscriptionId in subscriptionIds)
                 {
                     context.OutboxDeliveries.Add(new OutboxDeliveryRow

@@ -16,7 +16,9 @@ public static class HookRIngestExtensions
 {
     /// <summary>
     /// Adds the ingest services and binds <see cref="HookROptions"/> from the <c>HookR</c> section, validated at
-    /// startup. The host must also register an <see cref="Core.Storage.IInboxStore"/>.
+    /// startup, and RFC 9457 Problem Details for errors. The host must also register an
+    /// <see cref="Core.Storage.IInboxStore"/> and an <see cref="Core.Storage.ICardDataRejectionStore"/>, and should call
+    /// <c>UseExceptionHandler()</c> so an unhandled error is Problem Details too.
     /// </summary>
     public static IServiceCollection AddHookRIngest(this IServiceCollection services, IConfiguration configuration)
     {
@@ -34,6 +36,9 @@ public static class HookRIngestExtensions
             ServiceDescriptor.Singleton<VerifierProvider, StandardWebhooksVerifierProvider>(),
             ServiceDescriptor.Singleton<VerifierProvider, GenericHmacVerifierProvider>(),
         ]);
+        services.AddProblemDetails();
+        services.AddMetrics();
+        services.TryAddSingleton<IngestMetrics>();
         services.TryAddSingleton<SourceRegistry>();
         services.TryAddScoped<IngestEndpoint>();
         services.AddHostedService<ReplayProtectionWarning>();
