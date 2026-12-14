@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>HookR.Host</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../HookR.AspNetCore/HookR.AspNetCore.csproj" />
+    <ProjectReference Include="../HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
+  </ItemGroup>
+
+</Project>

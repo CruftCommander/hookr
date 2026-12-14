@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <OutputType>Exe</OutputType>
+    <!-- CI runs dotnet test in VSTest mode; see tests/HookR.Core.Tests/HookR.Core.Tests.csproj. -->
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="xunit.v3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/HookR.AspNetCore/HookR.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/HookR.Host/HookR.Host.csproj" />
+    <ProjectReference Include="../../src/HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The same deployment-shaped PostgreSQL setup the storage tests use: roles, migrator, app login. -->
+    <Compile Include="../HookR.Storage.Tests/PostgresFixture.cs" Link="Shared/PostgresFixture.cs" />
+    <None Include="../../src/HookR.Storage.Postgres/Roles/create-roles.sql" Link="Roles/create-roles.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../fixtures/verifiers/github/*.json" LinkBase="fixtures/verifiers/github" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

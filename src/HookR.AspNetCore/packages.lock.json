@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "hookr.core": {
+        "type": "Project"
+      },
+      "hookr.verifiers": {
+        "type": "Project",
+        "dependencies": {
+          "HookR.Core": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}
