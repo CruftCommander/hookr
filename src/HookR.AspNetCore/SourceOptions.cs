@@ -23,6 +23,19 @@ public sealed class SourceOptions
     /// <summary>The largest body accepted, in bytes. A larger body gets <c>413</c> before it is verified.</summary>
     public long MaxBodyBytes { get; set; } = DefaultMaxBodyBytes;
 
+    /// <summary>
+    /// <c>generic-hmac</c> only: the header that carries the provider's event id. It must be covered by the signed
+    /// template, or a resent body could carry a new id and be stored twice; startup fails when it is not. Set this or
+    /// <see cref="DedupJsonPath"/>, not both. With neither, the body hash is the dedup key.
+    /// </summary>
+    public string? DedupHeader { get; set; }
+
+    /// <summary>
+    /// <c>generic-hmac</c> only: the body field that carries the provider's event id, for example <c>$.id</c>
+    /// (<see cref="Core.Dedup.JsonFieldPath"/>). The body is signed, so the field always is.
+    /// </summary>
+    public string? DedupJsonPath { get; set; }
+
     /// <summary>Options for the <c>stripe</c> scheme.</summary>
     public StripeVerifierOptions Stripe { get; set; } = new();
 

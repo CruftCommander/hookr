@@ -9,7 +9,7 @@ namespace HookR.Storage.Postgres;
 
 /// <summary>
 /// <see cref="IInboxStore"/> on PostgreSQL. One transaction sets the tenant, inserts the inbox row, then inserts one
-/// outbox row per subscription; a dedup-index violation rolls it all back and reports a duplicate.
+/// outbox row per subscription; a violation of either dedup index rolls it all back and reports a duplicate.
 /// </summary>
 public sealed class PostgresInboxStore(IDbContextFactory<HookRDbContext> contextFactory, ITenantDatabaseResolver tenantResolver)
     : IInboxStore
@@ -67,7 +67,11 @@ public sealed class PostgresInboxStore(IDbContextFactory<HookRDbContext> context
     }
 
     private static bool IsDuplicate(DbUpdateException exception) =>
-        exception.InnerException is PostgresException { SqlState: UniqueViolation, ConstraintName: HookRDbContext.DedupIndexName };
+        exception.InnerException is PostgresException
+        {
+            SqlState: UniqueViolation,
+            ConstraintName: HookRDbContext.DedupIndexName or HookRDbContext.SecondaryDedupIndexName,
+        };
 
     private static InboxEventRow ToRow(InboxEvent inboxEvent, string tenantId) => new()
     {
@@ -75,6 +79,7 @@ public sealed class PostgresInboxStore(IDbContextFactory<HookRDbContext> context
         TenantId = tenantId,
         Source = inboxEvent.Source,
         DedupKey = inboxEvent.DedupKey,
+        SecondaryDedupKey = inboxEvent.SecondaryDedupKey,
         BodySha256 = inboxEvent.BodySha256.ToArray(),
         ReceivedAt = inboxEvent.ReceivedAt.ToUniversalTime(),
         EnvelopeVersion = inboxEvent.EnvelopeVersion,

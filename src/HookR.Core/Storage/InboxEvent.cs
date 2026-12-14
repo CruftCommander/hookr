@@ -7,7 +7,7 @@ namespace HookR.Core.Storage;
 /// </summary>
 /// <param name="Id">HookR's id for the event, a version 7 GUID; also the CloudEvents <c>id</c>.</param>
 /// <param name="Source">The configured source name from <c>POST /hooks/{source}</c>, for example <c>github</c>.</param>
-/// <param name="DedupKey">The provider's event id, for example the <c>X-GitHub-Delivery</c> header.</param>
+/// <param name="DedupKey">The primary dedup key: the provider's event id, for example the <c>X-GitHub-Delivery</c> header.</param>
 /// <param name="BodySha256">
 /// The SHA-256 of the body, always stored. A source that opts into the body-hash fallback uses it as its dedup key.
 /// </param>
@@ -31,4 +31,11 @@ public sealed record InboxEvent(
     DateTimeOffset Time,
     string DataContentType,
     IReadOnlyDictionary<string, string> Extensions,
-    ReadOnlyMemory<byte> Payload);
+    ReadOnlyMemory<byte> Payload)
+{
+    /// <summary>
+    /// A second dedup key, unique like <see cref="DedupKey"/>: the body hash for a provider whose signature does not
+    /// cover its event id (see <see cref="Dedup.DedupKeys.Secondary"/>). Null for every other source.
+    /// </summary>
+    public string? SecondaryDedupKey { get; init; }
+}

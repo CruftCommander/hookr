@@ -13,6 +13,9 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
     /// <summary>The unique index that makes a repeated delivery a no-op.</summary>
     internal const string DedupIndexName = "ux_inbox_events_dedup";
 
+    /// <summary>The unique index on the second dedup key; only rows that have one are in it.</summary>
+    internal const string SecondaryDedupIndexName = "ux_inbox_events_dedup_secondary";
+
     private static readonly string StateCheck =
         "state IN (" + string.Join(", ", Enum.GetNames<DeliveryState>().Select(name => $"'{name}'")) + ")";
 
@@ -35,6 +38,7 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
             inbox.Property(e => e.TenantId).HasColumnName("tenant_id").HasMaxLength(64);
             inbox.Property(e => e.Source).HasColumnName("source").HasMaxLength(100);
             inbox.Property(e => e.DedupKey).HasColumnName("dedup_key").HasMaxLength(200);
+            inbox.Property(e => e.SecondaryDedupKey).HasColumnName("secondary_dedup_key").HasMaxLength(200);
             inbox.Property(e => e.BodySha256).HasColumnName("body_sha256");
             inbox.Property(e => e.ReceivedAt).HasColumnName("received_at");
             inbox.Property(e => e.EnvelopeVersion).HasColumnName("envelope_version");
@@ -46,6 +50,10 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
             inbox.Property(e => e.Payload).HasColumnName("payload");
 
             inbox.HasIndex(e => new { e.TenantId, e.Source, e.DedupKey }).IsUnique().HasDatabaseName(DedupIndexName);
+            inbox.HasIndex(e => new { e.TenantId, e.Source, e.SecondaryDedupKey })
+                .IsUnique()
+                .HasFilter("secondary_dedup_key IS NOT NULL")
+                .HasDatabaseName(SecondaryDedupIndexName);
             inbox.HasIndex(e => new { e.TenantId, e.ReceivedAt }).HasDatabaseName("ix_inbox_events_received");
             inbox.HasIndex(e => new { e.TenantId, e.Source, e.CeType, e.ReceivedAt }).HasDatabaseName("ix_inbox_events_type");
         });

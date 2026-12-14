@@ -22,4 +22,21 @@ public sealed class StartupTests
         var error = Should.Throw<OptionsValidationException>(() => factory.Server);
         error.Message.ShouldContain(expected);
     }
+
+    // Card M3c-02: a dedup header the signature does not cover would let a resent body carry a new id.
+    [Fact]
+    public void Startup_fails_for_a_Generic_HMAC_dedup_header_outside_the_signed_template()
+    {
+        using var factory = new IngestFixture().Create(new Dictionary<string, string?>
+        {
+            ["HookR:Sources:ci:Scheme"] = "generic-hmac",
+            ["HookR:Sources:ci:Secrets:0:Value"] = Signing.NewSecret(),
+            ["HookR:Sources:ci:GenericHmac:SignatureHeader"] = "X-Signature",
+            ["HookR:Sources:ci:GenericHmac:ReplayProtection"] = "None",
+            ["HookR:Sources:ci:DedupHeader"] = "X-Event-Id",
+        });
+
+        var error = Should.Throw<OptionsValidationException>(() => factory.Server);
+        error.Message.ShouldContain("Source 'ci': DedupHeader 'X-Event-Id' is not covered by the signed template");
+    }
 }

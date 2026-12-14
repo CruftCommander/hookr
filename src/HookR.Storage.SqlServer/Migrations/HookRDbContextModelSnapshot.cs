@@ -140,6 +140,11 @@ namespace HookR.Storage.SqlServer.Migrations
                         .HasColumnType("datetimeoffset(6)")
                         .HasColumnName("received_at");
 
+                    b.Property<string>("SecondaryDedupKey")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("secondary_dedup_key");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -165,6 +170,11 @@ namespace HookR.Storage.SqlServer.Migrations
                     b.HasIndex("TenantId", "Source", "DedupKey")
                         .IsUnique()
                         .HasDatabaseName("ux_inbox_events_dedup");
+
+                    b.HasIndex("TenantId", "Source", "SecondaryDedupKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_inbox_events_dedup_secondary")
+                        .HasFilter("[secondary_dedup_key] IS NOT NULL");
 
                     b.HasIndex("TenantId", "Source", "CeType", "ReceivedAt")
                         .HasDatabaseName("ix_inbox_events_type");

@@ -11,6 +11,8 @@ internal sealed class InboxEventRow
 
     public string DedupKey { get; set; } = string.Empty;
 
+    public string? SecondaryDedupKey { get; set; }
+
     public byte[] BodySha256 { get; set; } = [];
 
     public DateTimeOffset ReceivedAt { get; set; }

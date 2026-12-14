@@ -1,4 +1,5 @@
 using System.Text;
+using HookR.Core.Dedup;
 using HookR.Core.Verification;
 using HookR.Verifiers;
 
@@ -25,10 +26,28 @@ public abstract class VerifierProvider
 
     /// <summary>Scheme-specific checks on the source's secrets, beyond "at least one, none empty".</summary>
     public virtual IEnumerable<string> ValidateSecrets(IReadOnlyList<SigningSecret> secrets) => [];
+
+    /// <summary>Creates the source's dedup key extractor. Called only after <see cref="ValidateDedup"/> passes.</summary>
+    public abstract IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source);
+
+    /// <summary>
+    /// Checks the source's dedup settings. By default a scheme takes its keys from the provider's own id, so
+    /// <see cref="SourceOptions.DedupHeader"/> and <see cref="SourceOptions.DedupJsonPath"/> must be unset.
+    /// </summary>
+    public virtual IEnumerable<string> ValidateDedup(SourceOptions source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.DedupHeader is not null || source.DedupJsonPath is not null)
+        {
+            yield return $"DedupHeader and DedupJsonPath apply only to the generic-hmac scheme; {Scheme} takes its dedup key from the provider's event id.";
+        }
+    }
 }
 
 internal sealed class GitHubVerifierProvider : VerifierProvider
 {
+    public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new GitHubDedupKeyExtractor();
+
     public override string Scheme => "github";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new GitHubVerifier(timeProvider);
@@ -36,6 +55,8 @@ internal sealed class GitHubVerifierProvider : VerifierProvider
 
 internal sealed class ShopifyVerifierProvider : VerifierProvider
 {
+    public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new ShopifyDedupKeyExtractor();
+
     public override string Scheme => "shopify";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new ShopifyVerifier(timeProvider);
@@ -43,6 +64,8 @@ internal sealed class ShopifyVerifierProvider : VerifierProvider
 
 internal sealed class StripeVerifierProvider : VerifierProvider
 {
+    public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new StripeDedupKeyExtractor();
+
     public override string Scheme => "stripe";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new StripeVerifier(timeProvider, source.Stripe);
@@ -50,6 +73,8 @@ internal sealed class StripeVerifierProvider : VerifierProvider
 
 internal sealed class SlackVerifierProvider : VerifierProvider
 {
+    public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new SlackDedupKeyExtractor();
+
     public override string Scheme => "slack";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) => new SlackVerifier(timeProvider, source.Slack);
@@ -57,6 +82,8 @@ internal sealed class SlackVerifierProvider : VerifierProvider
 
 internal sealed class StandardWebhooksVerifierProvider : VerifierProvider
 {
+    public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source) => new StandardWebhooksDedupKeyExtractor();
+
     public override string Scheme => "standard-webhooks";
 
     public override IWebhookVerifier Create(SourceOptions source, TimeProvider timeProvider) =>
@@ -82,4 +109,38 @@ internal sealed class GenericHmacVerifierProvider : VerifierProvider
         var result = GenericHmacOptionsValidator.ValidateSecrets(secrets);
         return result.Failed ? [result.FailureMessage] : [];
     }
+
+    public override IDedupKeyExtractor CreateDedupKeyExtractor(SourceOptions source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var path = JsonFieldPath.TryParse(source.DedupJsonPath, out var parsed) ? parsed : null;
+        return new GenericHmacDedupKeyExtractor(source.DedupHeader, path);
+    }
+
+    // The template signs only {timestamp} and {body}, so the one header it covers is the timestamp header. An unsigned
+    // id header would let a captured body be resent under a new id and stored twice.
+    public override IEnumerable<string> ValidateDedup(SourceOptions source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.DedupHeader is not null && source.DedupJsonPath is not null)
+        {
+            yield return "set DedupHeader or DedupJsonPath, not both.";
+            yield break;
+        }
+
+        if (source.DedupJsonPath is not null && !JsonFieldPath.TryParse(source.DedupJsonPath, out _))
+        {
+            yield return $"DedupJsonPath '{source.DedupJsonPath}' is not a valid JSON field path: use $ followed by .name segments, for example $.id.";
+        }
+
+        if (source.DedupHeader is not null && !IsSigned(source.DedupHeader, source.GenericHmac))
+        {
+            yield return $"DedupHeader '{source.DedupHeader}' is not covered by the signed template, so a resent body could carry a new id. Use DedupJsonPath, or leave both unset to deduplicate on the body hash.";
+        }
+    }
+
+    private static bool IsSigned(string header, GenericHmacOptions options) =>
+        !string.IsNullOrWhiteSpace(options.TimestampHeader)
+        && string.Equals(header, options.TimestampHeader, StringComparison.OrdinalIgnoreCase)
+        && options.Template.Contains("{timestamp}", StringComparison.Ordinal);
 }

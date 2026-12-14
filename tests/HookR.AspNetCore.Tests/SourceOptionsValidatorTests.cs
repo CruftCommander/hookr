@@ -82,6 +82,98 @@ public sealed class SourceOptionsValidatorTests
         failures.Count.ShouldBe(2);
     }
 
+    [Fact]
+    public void A_Generic_HMAC_dedup_header_outside_the_signed_template_fails_startup()
+    {
+        var source = Generic(new string('k', 32));
+        source.DedupHeader = "X-Event-Id";
+
+        Failures(("ci", source)).ShouldHaveSingleItem()
+            .ShouldStartWith("Source 'ci': DedupHeader 'X-Event-Id' is not covered by the signed template");
+    }
+
+    [Fact]
+    public void A_Generic_HMAC_dedup_header_other_than_the_signed_timestamp_fails()
+    {
+        var source = TimestampedGeneric();
+        source.DedupHeader = "X-Event-Id";
+
+        Failures(("ci", source)).ShouldHaveSingleItem().ShouldContain("is not covered by the signed template");
+    }
+
+    [Fact]
+    public void A_Generic_HMAC_dedup_header_that_the_template_signs_passes()
+    {
+        var source = TimestampedGeneric();
+        source.DedupHeader = "x-timestamp"; // header names are case-insensitive
+
+        Validate(("ci", source)).Succeeded.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_dedup_header_named_as_the_timestamp_header_fails_when_the_template_does_not_sign_it()
+    {
+        var source = TimestampedGeneric();
+        source.GenericHmac.Template = "{body}";
+        source.DedupHeader = "X-Timestamp";
+
+        Failures(("ci", source)).ShouldContain(f => f.Contains("is not covered by the signed template", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("$.id")]
+    [InlineData("$.data.event_id")]
+    public void A_Generic_HMAC_dedup_JSON_path_passes(string path)
+    {
+        var source = Generic(new string('k', 32));
+        source.DedupJsonPath = path;
+
+        Validate(("ci", source)).Succeeded.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("id")]
+    [InlineData("$")]
+    [InlineData("$.items[0].id")]
+    public void An_invalid_dedup_JSON_path_fails(string path)
+    {
+        var source = Generic(new string('k', 32));
+        source.DedupJsonPath = path;
+
+        Failures(("ci", source)).ShouldHaveSingleItem().ShouldStartWith($"Source 'ci': DedupJsonPath '{path}' is not a valid JSON field path");
+    }
+
+    [Fact]
+    public void A_dedup_header_and_a_dedup_JSON_path_together_fail()
+    {
+        var source = TimestampedGeneric();
+        source.DedupHeader = "X-Timestamp";
+        source.DedupJsonPath = "$.id";
+
+        Failures(("ci", source)).ShouldBe(["Source 'ci': set DedupHeader or DedupJsonPath, not both."]);
+    }
+
+    [Theory]
+    [InlineData("github")]
+    [InlineData("stripe")]
+    public void Dedup_settings_on_a_provider_scheme_fail(string scheme)
+    {
+        var source = Source(scheme, scheme == "stripe" ? "whsec_x" : "s");
+        source.DedupJsonPath = "$.id";
+
+        Failures(("orders", source)).ShouldHaveSingleItem()
+            .ShouldBe($"Source 'orders': DedupHeader and DedupJsonPath apply only to the generic-hmac scheme; {scheme} takes its dedup key from the provider's event id.");
+    }
+
+    private static SourceOptions TimestampedGeneric()
+    {
+        var source = Source("generic-hmac", new string('k', 32));
+        source.GenericHmac.SignatureHeader = "X-Signature";
+        source.GenericHmac.TimestampHeader = "X-Timestamp";
+        source.GenericHmac.Template = "{timestamp}.{body}";
+        return source;
+    }
+
     private static SourceOptions Source(string scheme, params string[] secrets)
     {
         var source = new SourceOptions { Scheme = scheme };

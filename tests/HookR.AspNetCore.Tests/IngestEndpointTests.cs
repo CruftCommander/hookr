@@ -23,11 +23,14 @@ public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task A_repeated_delivery_still_returns_202_and_stores_one_row()
     {
+        // A fresh body: the published fixture's body is stored once per run, and its hash is a second dedup key.
+        var body = NewBody();
         var delivery = Guid.NewGuid().ToString();
 
-        using var first = await PostGitHubAsync(fixture.GitHub.Body, fixture.GitHub.Signature, delivery);
-        using var second = await PostGitHubAsync(fixture.GitHub.Body, fixture.GitHub.Signature, delivery);
+        using var first = await PostGitHubAsync(body, Signing.GitHub(fixture.GitHub.Secret, body), delivery);
+        using var second = await PostGitHubAsync(body, Signing.GitHub(fixture.GitHub.Secret, body), delivery);
 
+        first.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         second.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         (await InboxRowsAsync("github", delivery)).ShouldBe(1);
     }
@@ -134,11 +137,12 @@ public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<I
     public async Task A_body_with_no_content_type_is_stored_as_octet_stream()
     {
         var delivery = Guid.NewGuid().ToString();
+        var body = NewBody();
         using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/github")
         {
-            Content = new ByteArrayContent(Encoding.UTF8.GetBytes(fixture.GitHub.Body)),
+            Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body)),
         };
-        request.Headers.Add("X-Hub-Signature-256", fixture.GitHub.Signature);
+        request.Headers.Add("X-Hub-Signature-256", Signing.GitHub(fixture.GitHub.Secret, body));
         request.Headers.Add("X-GitHub-Delivery", delivery);
 
         using var response = await fixture.Factory.CreateClient().SendAsync(request, Ct);
@@ -201,6 +205,8 @@ public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<I
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static string NewBody() => $$"""{"n":"{{Guid.NewGuid():N}}"}""";
 
     private static long Unix => IngestFixture.Now.ToUnixTimeSeconds();
 
