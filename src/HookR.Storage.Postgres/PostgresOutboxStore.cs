@@ -55,11 +55,11 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         LIMIT @destinations
         """;
 
-    // Creates the destination's health row if missing, then locks it. SKIP LOCKED: a destination another dispatcher is
-    // claiming or reporting on is skipped this time, so claims for one destination never overlap and the cap holds,
-    // and no claim waits on another. The unexpired leases are counted in a statement of their own, after the lock:
-    // a statement sees the rows committed when it began, and a count inside the locking statement could miss the
-    // leases of the claim whose commit released the lock.
+    // Creates the destination's health row if missing, then locks it, waiting for any claim, report, or probe that
+    // holds it, so claims for one destination never overlap and the cap holds (the bulkhead, card M4-05). Claims take
+    // these locks in key order and no lock holder waits on a claim, so they cannot deadlock. The unexpired leases are
+    // counted in a statement of their own, after the lock: a statement sees the rows committed when it began, and a
+    // count inside the locking statement could miss the leases of the claim whose commit released the lock.
     private const string LockDestinationSql = """
         INSERT INTO destination_health (tenant_id, destination_key, circuit_state, generation, window_started_at, window_successes, window_failures)
         VALUES (@tenant, @key, 'Closed', 0, now(), 0, 0)
@@ -67,15 +67,17 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         SELECT circuit_state, generation, max_concurrency
         FROM destination_health
         WHERE tenant_id = @tenant AND destination_key = @key
-        FOR UPDATE SKIP LOCKED;
+        FOR UPDATE;
         SELECT count(*)::integer FROM outbox_deliveries
         WHERE tenant_id = @tenant AND subscription_id = @subscription AND state = 'Leased' AND lease_expires_at > now();
         """;
 
-    // Circuits that may be waiting for a probe and have a due row. SKIP LOCKED makes the probe a conditional update:
-    // a dispatcher that cannot lock the row does not see it, and one that locks it after another took the probe sees
-    // a half-open circuit with a live probe lease, which DestinationCircuit.CanTakeProbe rejects.
-    private static readonly string ProbeCandidatesSql = $"""
+    // Circuits that may be waiting for a probe and have a due row. Read twice: unlocked at the start of a claim, to keep
+    // their slots back, and with FOR UPDATE SKIP LOCKED at the end, to take them. SKIP LOCKED makes taking a probe a
+    // conditional update that never waits: a dispatcher that cannot lock the row does not see it, and one that locks it
+    // after another took the probe sees a half-open circuit with a live probe lease, which
+    // DestinationCircuit.CanTakeProbe rejects.
+    private static readonly string UnlockedProbeCandidatesSql = $"""
         SELECT h.destination_key, {string.Join(", ", OutboxSql.HealthColumns.Split(", ").Select(column => "h." + column))}, now()
         FROM destination_health h
         WHERE h.tenant_id = @tenant
@@ -83,8 +85,9 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
           AND EXISTS (SELECT 1 FROM outbox_deliveries o
                       WHERE o.tenant_id = h.tenant_id AND o.subscription_id = h.destination_key::uuid AND {DueCondition})
         ORDER BY h.destination_key
-        FOR UPDATE OF h SKIP LOCKED
         """;
+
+    private static readonly string ProbeCandidatesSql = UnlockedProbeCandidatesSql + "\nFOR UPDATE OF h SKIP LOCKED";
 
     private static readonly string DestinationClaimSql = $"""
         WITH due AS (
@@ -161,27 +164,32 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         return await InTenantTransactionAsync(
             async (command, tenantId) =>
             {
+                // Destinations first, each under a waiting lock taken in key order; half-open probes last, under
+                // skip-locked locks that never wait, so a claim never holds a probe's lock while it waits for another
+                // destination. Slots for the probes that look takeable are kept back from the first step.
+                var reserved = Math.Min(await CountProbeCandidatesAsync(command, tenantId, cancellationToken).ConfigureAwait(false), maxCount);
                 var claimed = new List<OutboxDelivery>();
-                foreach (var probe in await TakeProbesAsync(command, tenantId, maxCount, lease, cancellationToken).ConfigureAwait(false))
+                var budget = maxCount - reserved;
+                foreach (var subscription in await CandidatesAsync(command, tenantId, budget, cancellationToken).ConfigureAwait(false))
                 {
-                    claimed.AddRange(await ClaimDestinationAsync(
-                        command, tenantId, Guid.Parse(probe.DestinationKey), probe.Generation, 1, lease, cancellationToken).ConfigureAwait(false));
-                }
-
-                foreach (var subscription in await CandidatesAsync(command, tenantId, maxCount - claimed.Count, cancellationToken).ConfigureAwait(false))
-                {
-                    if (claimed.Count == maxCount)
+                    if (claimed.Count == budget)
                     {
                         break;
                     }
 
                     var slot = await LockDestinationAsync(command, tenantId, subscription, cancellationToken).ConfigureAwait(false);
-                    var room = OutboxSql.Room(slot, defaultMaxConcurrency, maxCount - claimed.Count);
+                    var room = OutboxSql.Room(slot, defaultMaxConcurrency, budget - claimed.Count);
                     if (room > 0)
                     {
                         claimed.AddRange(await ClaimDestinationAsync(
-                            command, tenantId, subscription, slot!.Generation, room, lease, cancellationToken).ConfigureAwait(false));
+                            command, tenantId, subscription, slot.Generation, room, lease, cancellationToken).ConfigureAwait(false));
                     }
+                }
+
+                foreach (var probe in await TakeProbesAsync(command, tenantId, maxCount - claimed.Count, lease, cancellationToken).ConfigureAwait(false))
+                {
+                    claimed.AddRange(await ClaimDestinationAsync(
+                        command, tenantId, Guid.Parse(probe.DestinationKey), probe.Generation, 1, lease, cancellationToken).ConfigureAwait(false));
                 }
 
                 return (IReadOnlyList<OutboxDelivery>)claimed;
@@ -269,7 +277,7 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         return [.. subscriptions.OrderBy(DestinationCircuit.KeyFor, StringComparer.Ordinal)];
     }
 
-    private static async Task<DestinationSlot?> LockDestinationAsync(
+    private static async Task<DestinationSlot> LockDestinationAsync(
         DbCommand command, string tenantId, Guid subscription, CancellationToken cancellationToken)
     {
         Prepare(command, LockDestinationSql, tenantId);
@@ -278,11 +286,8 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await using (reader.ConfigureAwait(false))
         {
-            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                return null;
-            }
-
+            // The row exists: the batch inserted it if it was missing.
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             var (state, generation, maxConcurrency) = OutboxSql.ReadLockedHealth(reader);
             await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
             await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
@@ -301,10 +306,29 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         return await ReadClaimsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
+    private static async Task<int> CountProbeCandidatesAsync(DbCommand command, string tenantId, CancellationToken cancellationToken) =>
+        (await ReadProbeCandidatesAsync(command, tenantId, UnlockedProbeCandidatesSql, cancellationToken).ConfigureAwait(false)).Count;
+
     private static async Task<IReadOnlyList<DestinationHealth>> TakeProbesAsync(
         DbCommand command, string tenantId, int maxCount, TimeSpan lease, CancellationToken cancellationToken)
     {
-        Prepare(command, ProbeCandidatesSql, tenantId);
+        var taken = (await ReadProbeCandidatesAsync(command, tenantId, ProbeCandidatesSql, cancellationToken).ConfigureAwait(false))
+            .Take(maxCount)
+            .Select(candidate => DestinationCircuit.TakeProbe(candidate.Health, candidate.Now, lease))
+            .ToList();
+        foreach (var probe in taken)
+        {
+            await WriteHealthAsync(command, tenantId, probe, cancellationToken).ConfigureAwait(false);
+        }
+
+        return taken;
+    }
+
+    // The circuits DestinationCircuit.CanTakeProbe admits, read with the given statement.
+    private static async Task<IReadOnlyList<(DestinationHealth Health, DateTimeOffset Now)>> ReadProbeCandidatesAsync(
+        DbCommand command, string tenantId, string sql, CancellationToken cancellationToken)
+    {
+        Prepare(command, sql, tenantId);
         var candidates = new List<(DestinationHealth Health, DateTimeOffset Now)>();
         var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await using (reader.ConfigureAwait(false))
@@ -315,17 +339,7 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
             }
         }
 
-        var taken = candidates
-            .Where(candidate => DestinationCircuit.CanTakeProbe(candidate.Health, candidate.Now))
-            .Take(maxCount)
-            .Select(candidate => DestinationCircuit.TakeProbe(candidate.Health, candidate.Now, lease))
-            .ToList();
-        foreach (var probe in taken)
-        {
-            await WriteHealthAsync(command, tenantId, probe, cancellationToken).ConfigureAwait(false);
-        }
-
-        return taken;
+        return [.. candidates.Where(candidate => DestinationCircuit.CanTakeProbe(candidate.Health, candidate.Now))];
     }
 
     private static async Task WriteHealthAsync(DbCommand command, string tenantId, DestinationHealth health, CancellationToken cancellationToken)

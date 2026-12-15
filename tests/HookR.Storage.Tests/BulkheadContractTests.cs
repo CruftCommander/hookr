@@ -113,22 +113,89 @@ public abstract partial class StorageContractTests
     }
 
     [Fact]
-    public async Task A_destination_another_claim_holds_is_skipped_without_waiting()
+    public async Task A_claim_waits_for_a_destination_another_transaction_holds_then_claims_it()
     {
         var tenant = NewTenant();
         var (held, _) = await SeedDestinationAsync(tenant, 2);
-        var (free, _) = await SeedDestinationAsync(tenant, 2);
         var store = CreateOutboxStore(tenant);
-        var first = (await store.ClaimAsync(10, LongLease, 1, Ct)).Select(c => c.SubscriptionId).Order().ToList();
-        first.ShouldBe([.. new[] { held, free }.Order()], "one row each, under a cap of one");
+        var first = (await store.ClaimAsync(10, LongLease, 1, Ct)).ShouldHaveSingleItem("a cap of one");
 
+        Task<IReadOnlyList<OutboxDelivery>> claim;
         await using (await HoldDestinationLockAsync(tenant, DestinationCircuit.KeyFor(held)))
         {
-            var started = TimeProvider.System.GetTimestamp();
-            var claims = await store.ClaimAsync(10, LongLease, 2, Ct);
+            claim = store.ClaimAsync(10, LongLease, 2, Ct);
+            await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
+            claim.IsCompleted.ShouldBeFalse("the claim waits for the destination's lock instead of skipping it");
+        }
 
-            claims.ShouldHaveSingleItem().SubscriptionId.ShouldBe(free, "the held destination is skipped, not waited on");
-            TimeProvider.System.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        var second = (await claim).ShouldHaveSingleItem("the cap of two now leaves one slot");
+        second.SubscriptionId.ShouldBe(held);
+        second.Id.ShouldNotBe(first.Id);
+    }
+
+    [Fact]
+    public async Task Three_dispatchers_with_a_failing_destination_whose_circuit_opens_and_probes_never_deadlock()
+    {
+        var tenant = NewTenant();
+        var (failing, _) = await SeedDestinationAsync(tenant, 20);
+        var healthy = new List<Guid>();
+        for (var i = 0; i < 4; i++)
+        {
+            healthy.Add((await SeedDestinationAsync(tenant, 15)).Subscription);
+        }
+
+        var sink = new FailingSink(failing);
+        var options = new DispatcherOptions
+        {
+            BatchSize = 8,
+            Lease = LongLease,
+            AttemptTimeout = TimeSpan.FromSeconds(30),
+            MaxConcurrencyPerDestination = 2,
+            Retry = new RetryPolicy { BaseDelay = TimeSpan.FromMilliseconds(20), MaxDelay = TimeSpan.FromMilliseconds(50), MaxAttempts = 1000 },
+            Circuit = new CircuitOptions { FailureThreshold = 2, OpenDuration = TimeSpan.FromMilliseconds(100), ReleaseJitter = TimeSpan.FromMilliseconds(50) },
+        };
+        var dispatchers = Enumerable.Range(0, 3).Select(_ => new Dispatcher(CreateOutboxStore(tenant), sink, options, TimeProvider.System)).ToArray();
+        using var done = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        done.CancelAfter(TimeSpan.FromMinutes(2));
+
+        // Any deadlock surfaces as an exception from a claim, a completion, or a report.
+        await Task.WhenAll(dispatchers.Select(async dispatcher =>
+        {
+            while (sink.Delivered.Count < 60 || sink.FailedAttempts < 10)
+            {
+                done.Token.ThrowIfCancellationRequested();
+                if ((await dispatcher.RunOnceAsync(done.Token)).Claimed == 0)
+                {
+                    await Task.Delay(5, done.Token);
+                }
+            }
+        }));
+
+        sink.Delivered.Count.ShouldBe(60, "every healthy destination's rows were delivered");
+        (await ReadDestinationHealthAsync(tenant, DestinationCircuit.KeyFor(failing))).ShouldNotBeNull().Generation
+            .ShouldBeGreaterThan(2, "the failing destination's circuit opened, was probed, and reopened");
+    }
+
+    /// <summary>Fails every attempt for one destination and succeeds the rest.</summary>
+    private sealed class FailingSink(Guid failing) : IDeliverySink
+    {
+        private int _failedAttempts;
+
+        public ConcurrentDictionary<Guid, byte> Delivered { get; } = new();
+
+        public int FailedAttempts => _failedAttempts;
+
+        public async Task<DeliveryAttemptResult> DeliverAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
+        {
+            await Task.Delay(2, CancellationToken.None);
+            if (delivery.SubscriptionId == failing)
+            {
+                Interlocked.Increment(ref _failedAttempts);
+                return DeliveryAttemptResult.Failure("http_503");
+            }
+
+            Delivered.TryAdd(delivery.Id, 0);
+            return DeliveryAttemptResult.Success;
         }
     }
 

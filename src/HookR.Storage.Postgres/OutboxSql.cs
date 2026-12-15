@@ -114,10 +114,10 @@ internal static class OutboxSql
         reader.GetValue(2) as int?);
 
     /// <summary>
-    /// How many rows a claim may take for one destination: none unless the destination was locked and its circuit is
-    /// closed; otherwise its cap minus its unexpired leases, and never more than the claim still wants.
+    /// How many rows a claim may take for one locked destination: none unless its circuit is closed; otherwise its cap
+    /// minus its unexpired leases, and never more than the claim still wants.
     /// </summary>
-    public static int Room(DestinationSlot? slot, int defaultMaxConcurrency, int wanted) => slot is { State: CircuitState.Closed }
+    public static int Room(DestinationSlot slot, int defaultMaxConcurrency, int wanted) => slot.State == CircuitState.Closed
         ? Math.Min((slot.MaxConcurrency ?? defaultMaxConcurrency) - slot.Leased, wanted)
         : 0;
 }
