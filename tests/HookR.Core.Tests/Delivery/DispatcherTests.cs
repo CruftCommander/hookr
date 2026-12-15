@@ -1,12 +1,22 @@
 using HookR.Core.Delivery;
 using HookR.Core.Storage;
+using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
 namespace HookR.Core.Tests.Delivery;
 
 public sealed class DispatcherTests
 {
-    private static readonly DispatcherOptions Options = new() { AttemptTimeout = TimeSpan.FromMilliseconds(100), RetryDelay = TimeSpan.FromSeconds(45) };
+    private const int Seed = 20261215;
+
+    private static readonly DispatcherOptions Options = new() { AttemptTimeout = TimeSpan.FromMilliseconds(100) };
+
+    // What the first retry's backoff is with Seed: the dispatcher's first draw from a Random seeded the same way.
+    private static TimeSpan FirstBackoff => RetrySchedule.Backoff(Options.Retry, 1, new Random(Seed));
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 15, 2, 0, 0, TimeSpan.Zero);
+
+    private readonly FakeTimeProvider _clock = new(Now);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -16,7 +26,7 @@ public sealed class DispatcherTests
         var delivery = Claimed();
         var store = new FakeStore(delivery);
 
-        var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success)), Options, TimeProvider.System).RunOnceAsync(Ct);
+        var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success)), Options, _clock).RunOnceAsync(Ct);
 
         summary.ShouldBe(new DispatchSummary(1, 1, 0, 0));
         var completed = store.Completed.ShouldHaveSingleItem();
@@ -31,7 +41,7 @@ public sealed class DispatcherTests
     {
         var store = new FakeStore(Claimed());
 
-        var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_429", TimeSpan.FromSeconds(120)))), Options, TimeProvider.System)
+        var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_429", TimeSpan.FromSeconds(120)))), Options, _clock)
             .RunOnceAsync(Ct);
 
         summary.ShouldBe(new DispatchSummary(1, 0, 1, 0));
@@ -39,13 +49,16 @@ public sealed class DispatcherTests
     }
 
     [Fact]
-    public async Task A_failure_without_Retry_After_uses_the_retry_delay()
+    public async Task A_failure_without_Retry_After_uses_the_jittered_backoff()
     {
         var store = new FakeStore(Claimed());
 
-        await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, TimeProvider.System).RunOnceAsync(Ct);
+        await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock, new Random(Seed))
+            .RunOnceAsync(Ct);
 
-        store.Completed.ShouldHaveSingleItem().Outcome.ShouldBe(new DeliveryOutcome(DeliveryState.Retrying, TimeSpan.FromSeconds(45), "http_503"));
+        var outcome = store.Completed.ShouldHaveSingleItem().Outcome;
+        outcome.ShouldBe(new DeliveryOutcome(DeliveryState.Retrying, FirstBackoff, "http_503"));
+        outcome.RetryAfter!.Value.ShouldBeLessThanOrEqualTo(Options.Retry.BaseDelay);
     }
 
     [Fact]
@@ -53,7 +66,7 @@ public sealed class DispatcherTests
     {
         var store = new FakeStore(Claimed());
 
-        await new Dispatcher(store, new Sink(_ => Task.FromResult(new DeliveryAttemptResult(false, null, null))), Options, TimeProvider.System).RunOnceAsync(Ct);
+        await new Dispatcher(store, new Sink(_ => Task.FromResult(new DeliveryAttemptResult(false, null, null))), Options, _clock).RunOnceAsync(Ct);
 
         store.Completed.ShouldHaveSingleItem().Outcome.LastErrorCode.ShouldBe(Dispatcher.SinkErrorCode);
     }
@@ -63,9 +76,10 @@ public sealed class DispatcherTests
     {
         var store = new FakeStore(Claimed());
 
-        await new Dispatcher(store, new Sink(_ => throw new InvalidOperationException("response body text")), Options, TimeProvider.System).RunOnceAsync(Ct);
+        await new Dispatcher(store, new Sink(_ => throw new InvalidOperationException("response body text")), Options, _clock, new Random(Seed))
+            .RunOnceAsync(Ct);
 
-        store.Completed.ShouldHaveSingleItem().Outcome.ShouldBe(new DeliveryOutcome(DeliveryState.Retrying, TimeSpan.FromSeconds(45), Dispatcher.SinkErrorCode));
+        store.Completed.ShouldHaveSingleItem().Outcome.ShouldBe(new DeliveryOutcome(DeliveryState.Retrying, FirstBackoff, Dispatcher.SinkErrorCode));
     }
 
     [Fact]
@@ -78,8 +92,14 @@ public sealed class DispatcherTests
             return DeliveryAttemptResult.Success;
         });
 
-        await new Dispatcher(store, sink, Options, TimeProvider.System).RunOnceAsync(Ct);
+        var pass = new Dispatcher(store, sink, Options, _clock).RunOnceAsync(Ct);
+        while (!pass.IsCompleted)
+        {
+            _clock.Advance(Options.AttemptTimeout); // the timeout fires on the fake clock, never the wall clock
+            await Task.Delay(1, Ct);
+        }
 
+        await pass;
         store.Completed.ShouldHaveSingleItem().Outcome.LastErrorCode.ShouldBe(Dispatcher.TimeoutErrorCode);
     }
 
@@ -88,7 +108,7 @@ public sealed class DispatcherTests
     {
         var store = new FakeStore(Claimed(), Claimed()) { CompleteResult = false };
 
-        var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success)), Options, TimeProvider.System).RunOnceAsync(Ct);
+        var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success)), Options, _clock).RunOnceAsync(Ct);
 
         summary.ShouldBe(new DispatchSummary(2, 0, 0, 2));
     }
@@ -98,7 +118,7 @@ public sealed class DispatcherTests
     {
         var store = new FakeStore();
 
-        (await new Dispatcher(store, new Sink(_ => throw new InvalidOperationException()), Options, TimeProvider.System).RunOnceAsync(Ct))
+        (await new Dispatcher(store, new Sink(_ => throw new InvalidOperationException()), Options, _clock).RunOnceAsync(Ct))
             .ShouldBe(new DispatchSummary(0, 0, 0, 0));
         store.Completed.ShouldBeEmpty();
     }
@@ -116,8 +136,62 @@ public sealed class DispatcherTests
         });
 
         await Should.ThrowAsync<OperationCanceledException>(
-            () => new Dispatcher(store, sink, new DispatcherOptions(), TimeProvider.System).RunOnceAsync(stopping.Token));
+            () => new Dispatcher(store, sink, new DispatcherOptions(), _clock).RunOnceAsync(stopping.Token));
         store.Completed.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_Retry_After_longer_than_the_maximum_delay_is_capped()
+    {
+        var store = new FakeStore(Claimed());
+
+        await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503", TimeSpan.FromHours(5)))), Options, _clock)
+            .RunOnceAsync(Ct);
+
+        store.Completed.ShouldHaveSingleItem().Outcome.RetryAfter.ShouldBe(Options.Retry.MaxDelay);
+    }
+
+    [Fact]
+    public async Task After_the_configured_attempts_the_row_dead_letters_with_its_last_error()
+    {
+        var store = new FakeStore(Claimed(attemptCount: Options.Retry.MaxAttempts));
+
+        var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_500"))), Options, _clock)
+            .RunOnceAsync(Ct);
+
+        store.Completed.ShouldHaveSingleItem().Outcome.ShouldBe(new DeliveryOutcome(DeliveryState.DeadLettered, null, "http_500"));
+        summary.ShouldBe(new DispatchSummary(1, 0, 0, 0));
+    }
+
+    [Fact]
+    public async Task One_attempt_before_the_limit_still_retries()
+    {
+        var store = new FakeStore(Claimed(attemptCount: Options.Retry.MaxAttempts - 1));
+
+        await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_500"))), Options, _clock).RunOnceAsync(Ct);
+
+        store.Completed.ShouldHaveSingleItem().Outcome.State.ShouldBe(DeliveryState.Retrying);
+    }
+
+    [Fact]
+    public async Task A_row_at_maximum_age_plus_one_second_dead_letters_without_an_attempt()
+    {
+        var store = new FakeStore(Claimed(createdAt: Now - Options.Retry.MaxAge - TimeSpan.FromSeconds(1)));
+        var sink = new Sink(_ => throw new InvalidOperationException("must not be called"));
+
+        await new Dispatcher(store, sink, Options, _clock).RunOnceAsync(Ct);
+
+        store.Completed.ShouldHaveSingleItem().Outcome.ShouldBe(new DeliveryOutcome(DeliveryState.DeadLettered, null, Dispatcher.MaxAgeErrorCode));
+    }
+
+    [Fact]
+    public async Task A_row_at_maximum_age_minus_one_second_is_attempted_and_retries()
+    {
+        var store = new FakeStore(Claimed(createdAt: Now - Options.Retry.MaxAge + TimeSpan.FromSeconds(1)));
+
+        await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock).RunOnceAsync(Ct);
+
+        store.Completed.ShouldHaveSingleItem().Outcome.State.ShouldBe(DeliveryState.Retrying);
     }
 
     [Fact]
@@ -126,11 +200,11 @@ public sealed class DispatcherTests
         var store = new FakeStore();
         var sink = new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success));
 
-        Should.Throw<ArgumentNullException>(() => new Dispatcher(null!, sink, Options, TimeProvider.System));
-        Should.Throw<ArgumentNullException>(() => new Dispatcher(store, null!, Options, TimeProvider.System));
-        Should.Throw<ArgumentNullException>(() => new Dispatcher(store, sink, null!, TimeProvider.System));
+        Should.Throw<ArgumentNullException>(() => new Dispatcher(null!, sink, Options, _clock));
+        Should.Throw<ArgumentNullException>(() => new Dispatcher(store, null!, Options, _clock));
+        Should.Throw<ArgumentNullException>(() => new Dispatcher(store, sink, null!, _clock));
         Should.Throw<ArgumentNullException>(() => new Dispatcher(store, sink, Options, null!));
-        Should.Throw<ArgumentException>(() => new Dispatcher(store, sink, new DispatcherOptions { Lease = TimeSpan.FromSeconds(30) }, TimeProvider.System))
+        Should.Throw<ArgumentException>(() => new Dispatcher(store, sink, new DispatcherOptions { Lease = TimeSpan.FromSeconds(30) }, _clock))
             .Message.ShouldContain("Lease");
     }
 
@@ -141,9 +215,9 @@ public sealed class DispatcherTests
         DeliveryAttemptResult.Failure("http_500").ShouldBe(new DeliveryAttemptResult(false, "http_500", null));
     }
 
-    private static OutboxDelivery Claimed() => new(
-        Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), DeliveryState.Leased, 1,
-        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddMinutes(2), Guid.NewGuid(), "key", null, DateTimeOffset.UnixEpoch, null);
+    private static OutboxDelivery Claimed(int attemptCount = 1, DateTimeOffset? createdAt = null) => new(
+        Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), DeliveryState.Leased, attemptCount,
+        Now, Now.AddMinutes(2), Guid.NewGuid(), "key", null, createdAt ?? Now, null);
 
     private sealed class Sink(Func<CancellationToken, Task<DeliveryAttemptResult>> attempt) : IDeliverySink
     {

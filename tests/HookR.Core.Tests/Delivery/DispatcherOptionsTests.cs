@@ -25,7 +25,6 @@ public sealed class DispatcherOptionsTests
             BatchSize = 0,
             Lease = TimeSpan.FromMinutes(5),
             AttemptTimeout = TimeSpan.Zero,
-            RetryDelay = TimeSpan.FromSeconds(-1),
             PollInterval = TimeSpan.Zero,
         }.Validate();
 
@@ -33,7 +32,6 @@ public sealed class DispatcherOptionsTests
         [
             "HookR:Dispatcher:BatchSize must be at least 1.",
             "HookR:Dispatcher:AttemptTimeout must be greater than zero.",
-            "HookR:Dispatcher:RetryDelay must be greater than zero.",
             "HookR:Dispatcher:PollInterval must be greater than zero.",
         ]);
     }
