@@ -10,7 +10,7 @@ namespace HookR.Storage.Tests;
 /// The storage behavior every provider must show. Each provider's test class supplies the store and a way to count
 /// rows; no test here may change or be skipped for one provider (card M3-03).
 /// </summary>
-public abstract class StorageContractTests
+public abstract partial class StorageContractTests
 {
     protected const string TenantId = "contract-tenant";
 

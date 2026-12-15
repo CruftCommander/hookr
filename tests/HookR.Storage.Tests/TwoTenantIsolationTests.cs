@@ -129,9 +129,15 @@ public sealed class TwoTenantIsolationTests(PostgresFixture fixture) : IClassFix
         await using var transaction = await context.Database.BeginTransactionAsync(Ct);
         await TenantScope.SetAsync(context, tenantId, Ct);
 
-        var changed = await context.OutboxDeliveries
-            .Where(d => d.State == DeliveryState.Pending)
-            .ExecuteUpdateAsync(set => set.SetProperty(d => d.LastErrorCode, marker), Ct);
+        // Rows are locked in id order before they change. A plain UPDATE locks rows in scan order, which differs
+        // between concurrent transactions for the same tenant, and two of them deadlocked in CI (40P01, PR 24).
+        // Still no WHERE on tenant: the policy is the only thing that keeps the other tenant's rows out.
+        var changed = await context.Database.ExecuteSqlAsync(
+            $"""
+            UPDATE outbox_deliveries SET last_error_code = {marker}
+            WHERE id IN (SELECT id FROM outbox_deliveries WHERE state = 'Pending' ORDER BY id FOR UPDATE)
+            """,
+            Ct);
         await transaction.CommitAsync(Ct);
         return changed;
     }

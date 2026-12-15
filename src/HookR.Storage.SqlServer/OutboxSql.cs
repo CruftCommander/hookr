@@ -1,0 +1,70 @@
+using System.Data.Common;
+using HookR.Core.Delivery;
+using HookR.Core.Storage;
+
+namespace HookR.Storage.SqlServer;
+
+/// <summary>What the outbox store's claim and completion share: argument checks, the due states, and row reading.</summary>
+internal static class OutboxSql
+{
+    /// <summary>
+    /// The states a due row is claimed from, as a SQL list. Taken from the state machine's sources of
+    /// <see cref="DeliveryState.Leased"/>, minus <see cref="DeliveryState.Leased"/> itself, which is claimed only once
+    /// its lease has expired.
+    /// </summary>
+    public static readonly string DueStates = string.Join(
+        ", ",
+        DeliveryStateMachine.SourcesOf(DeliveryState.Leased)
+            .Where(state => state != DeliveryState.Leased)
+            .Select(state => $"'{state}'"));
+
+    private static readonly DeliveryState[] Outcomes = [DeliveryState.Delivered, DeliveryState.Retrying, DeliveryState.DeadLettered];
+
+    public static void ValidateClaim(int maxCount, TimeSpan lease)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lease, TimeSpan.Zero);
+    }
+
+    /// <summary>
+    /// Rejects an outcome that is not an attempt's result (the state machine also lets a leased row be reclaimed,
+    /// cancelled, or erased, but those are not outcomes), and a retry
+    /// without a delay (or a delay on anything but a retry), before any SQL runs.
+    /// </summary>
+    public static void ValidateOutcome(DeliveryOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        if (!Outcomes.Contains(outcome.State))
+        {
+            throw new InvalidDeliveryTransitionException(DeliveryState.Leased, outcome.State);
+        }
+
+        if ((outcome.State == DeliveryState.Retrying) != outcome.RetryAfter.HasValue)
+        {
+            throw new ArgumentException("A retry needs a RetryAfter delay, and only a retry may carry one.", nameof(outcome));
+        }
+
+        if (outcome.RetryAfter < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(outcome), "RetryAfter cannot be negative.");
+        }
+    }
+
+    /// <summary>
+    /// Reads one claimed row, selected in the column order the stores use. A claimed row always has a lease and a claim
+    /// token; the replay id and error code may be null (<c>as</c> maps <see cref="DBNull"/> to null).
+    /// </summary>
+    public static OutboxDelivery ReadClaimed(DbDataReader reader) => new(
+        reader.GetGuid(0),
+        reader.GetGuid(1),
+        reader.GetGuid(2),
+        Enum.Parse<DeliveryState>(reader.GetString(3)),
+        reader.GetInt32(4),
+        reader.GetFieldValue<DateTimeOffset>(5),
+        reader.GetFieldValue<DateTimeOffset>(6),
+        reader.GetGuid(7),
+        reader.GetString(8),
+        reader.GetValue(9) as Guid?,
+        reader.GetFieldValue<DateTimeOffset>(10),
+        reader.GetValue(11) as string);
+}

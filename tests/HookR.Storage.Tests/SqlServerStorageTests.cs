@@ -27,14 +27,23 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         return await context.InboxEvents.CountAsync(e => e.Id == inboxEventId && e.TenantId == TenantId, Ct);
     }
 
-    protected override async Task<IReadOnlyList<OutboxDelivery>> ReadOutboxRowsAsync(Guid inboxEventId)
+    protected override Task<IReadOnlyList<OutboxDelivery>> ReadOutboxRowsAsync(Guid inboxEventId) =>
+        ReadOutboxRowsAsync(TenantId, inboxEventId);
+
+    protected override async Task<IReadOnlyList<OutboxDelivery>> ReadOutboxRowsAsync(string tenantId, Guid inboxEventId)
     {
         await using var context = new HookRDbContext(fixture.Options());
-        var rows = await context.OutboxDeliveries.Where(d => d.InboxEventId == inboxEventId && d.TenantId == TenantId).ToListAsync(Ct);
+        var rows = await context.OutboxDeliveries.Where(d => d.InboxEventId == inboxEventId && d.TenantId == tenantId).ToListAsync(Ct);
         return [.. rows.Select(r => new OutboxDelivery(
             r.Id, r.InboxEventId, r.SubscriptionId, r.State, r.AttemptCount, r.NextAttemptAt, r.LeaseExpiresAt,
             r.ClaimToken, r.IdempotencyKey, r.ReplayId, r.CreatedAt, r.LastErrorCode))];
     }
+
+    protected override IInboxStore CreateInboxStoreFor(string tenantId) =>
+        new SqlServerInboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
+    protected override IOutboxStore CreateOutboxStore(string tenantId) =>
+        new SqlServerOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
     protected override ICardDataRejectionStore CreateRejectionStore() =>
         new SqlServerCardDataRejectionStore(

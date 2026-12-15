@@ -4,4 +4,8 @@
     <RootNamespace>HookR.Core</RootNamespace>
   </PropertyGroup>
 
+  <ItemGroup>
+    <PackageReference Include="Polly.Core" />
+  </ItemGroup>
+
 </Project>

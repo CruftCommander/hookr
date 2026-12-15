@@ -77,7 +77,7 @@ Indexes:
 How the columns serve the request flow, the state machine, and fencing:
 
 - **Claim** (step 5): rows `Pending` or `Retrying` with `next_attempt_at <= now()`, or `Leased` with `lease_expires_at <= now()`, skipping locked rows. Each claimed row becomes `Leased`, with `lease_expires_at = now() + lease`, a new `claim_token`, and `attempt_count + 1`.
-- **Fencing**: completion updates `WHERE id = @id AND claim_token = @token`. An update of zero rows means the lease was lost, and the dispatcher discards its result.
+- **Fencing**: completion updates `WHERE id = @id AND state = 'Leased' AND claim_token = @token AND lease_expires_at > now()`. An update of zero rows means the lease was lost or expired, and the dispatcher discards its result.
 - **Retry timing** (step 6): `next_attempt_at = now() + delay`, where the delay is the backoff or `Retry-After`. Jitter on rows released when a circuit closes also lands here.
 - **Maximum age**: a row whose `created_at` is older than its subscription's maximum age dead-letters at its next check.
 - **Dead letter and requeue** (step 7): `DeadLettered` rows return to `Pending` with `attempt_count = 0`, keeping `idempotency_key`.
