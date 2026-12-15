@@ -79,6 +79,72 @@ namespace HookR.Storage.SqlServer.Migrations
                     b.ToTable("card_data_rejections", (string)null);
                 });
 
+            modelBuilder.Entity("HookR.Storage.SqlServer.Entities.DestinationHealthRow", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("DestinationKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("destination_key");
+
+                    b.Property<string>("CircuitState")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)")
+                        .HasColumnName("circuit_state");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint")
+                        .HasColumnName("generation");
+
+                    b.Property<int?>("MaxConcurrency")
+                        .HasColumnType("int")
+                        .HasColumnName("max_concurrency");
+
+                    b.Property<DateTimeOffset?>("OpenUntil")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("open_until");
+
+                    b.Property<DateTimeOffset?>("ProbeLeaseExpiresAt")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("probe_lease_expires_at");
+
+                    b.Property<int>("WindowFailures")
+                        .HasColumnType("int")
+                        .HasColumnName("window_failures");
+
+                    b.Property<DateTimeOffset>("WindowStartedAt")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("window_started_at");
+
+                    b.Property<int>("WindowSuccesses")
+                        .HasColumnType("int")
+                        .HasColumnName("window_successes");
+
+                    b.HasKey("TenantId", "DestinationKey")
+                        .HasName("pk_destination_health");
+
+                    SqlServerKeyBuilderExtensions.IsClustered(b.HasKey("TenantId", "DestinationKey"), false);
+
+                    b.HasIndex("TenantId")
+                        .HasDatabaseName("ix_destination_health_tenant");
+
+                    SqlServerIndexBuilderExtensions.IsClustered(b.HasIndex("TenantId"));
+
+                    b.ToTable("destination_health", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_destination_health_state", "[circuit_state] IN ('Closed', 'Open', 'HalfOpen')");
+                        });
+                });
+
             modelBuilder.Entity("HookR.Storage.SqlServer.Entities.InboxEventRow", b =>
                 {
                     b.Property<Guid>("Id")

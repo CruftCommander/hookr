@@ -10,7 +10,7 @@ namespace HookR.Storage.Tests;
 [Trait("Category", "Integration")]
 public sealed class PostgresRoleTests(PostgresFixture fixture) : IClassFixture<PostgresFixture>
 {
-    private static readonly string[] HookRTables = ["card_data_rejections", "inbox_events", "outbox_deliveries", "subject_keys"];
+    private static readonly string[] HookRTables = ["card_data_rejections", "destination_health", "inbox_events", "outbox_deliveries", "subject_keys"];
 
     [Fact]
     public async Task The_app_role_cannot_alter_a_table()

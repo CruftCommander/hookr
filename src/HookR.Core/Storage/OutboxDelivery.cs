@@ -30,4 +30,12 @@ public sealed record OutboxDelivery(
     string IdempotencyKey,
     Guid? ReplayId,
     DateTimeOffset CreatedAt,
-    string? LastErrorCode);
+    string? LastErrorCode)
+{
+    /// <summary>
+    /// The destination circuit's generation when this row was claimed (card M4-04); 0 when the destination has no
+    /// <c>destination_health</c> row yet. Its attempt's outcome counts toward the circuit only while this is still the
+    /// current generation.
+    /// </summary>
+    public long CircuitGeneration { get; init; }
+}

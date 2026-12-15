@@ -141,7 +141,9 @@ One row per destination: the circuit breaker (plan, Request flow, step 6) and th
 | `window_failures` | `integer` | `int` | No | Failures in the window |
 | `max_concurrency` | `integer` | `int` | Yes | The bulkhead cap; null means the configured default (ADR 0003, open question 4) |
 
-The claim locks this row first (`FOR UPDATE`, or `UPDLOCK` without `READPAST`), so claims for one destination are serialized and the cap holds across instances.
+In M4 each subscription is its own destination: `destination_key` is the subscription id in lowercase hyphenated form (card M4-04); M5 switches it to the subscription's destination with no schema change. The SQL Server key is nonclustered, because 64 plus 500 characters can pass the 900-byte clustered key limit, and the table clusters on `tenant_id`.
+
+From M4-05, the claim locks this row first (`FOR UPDATE`, or `UPDLOCK` without `READPAST`), so claims for one destination are serialized and the cap holds across instances.
 
 ### `subscriptions` (M5)
 
@@ -169,9 +171,9 @@ PostgreSQL only in v0.1.0; [ADR 0004](adr/0004-tenant-isolation.md) has the reas
 | Role | Owns | May do |
 | --- | --- | --- |
 | `hookr_migrator` | Every table and `__EFMigrationsHistory` | Runs migrations; has `BYPASSRLS` |
-| `hookr_app` | Nothing | `SELECT, INSERT` on `inbox_events`, `card_data_rejections`, and `subject_keys`; `SELECT, INSERT, UPDATE` on `outbox_deliveries`; no `DELETE`, no DDL, no `BYPASSRLS` |
+| `hookr_app` | Nothing | `SELECT, INSERT` on `inbox_events`, `card_data_rejections`, and `subject_keys`; `SELECT, INSERT, UPDATE` on `outbox_deliveries` and `destination_health`; no `DELETE`, no DDL, no `BYPASSRLS` |
 
-`src/HookR.Storage.Postgres/Roles/create-roles.sql` creates both roles; migration `AppRoleGrants` grants the table rights, and each later table's migration grants its own (`SubjectKeys`).
+`src/HookR.Storage.Postgres/Roles/create-roles.sql` creates both roles; migration `AppRoleGrants` grants the table rights, and each later table's migration grants its own (`SubjectKeys`, `DestinationHealth`).
 
 ## Diagram
 

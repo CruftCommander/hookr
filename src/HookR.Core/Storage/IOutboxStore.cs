@@ -11,7 +11,10 @@ public interface IOutboxStore
     /// <summary>
     /// Claims up to <paramref name="maxCount"/> deliveries that are due (<see cref="DeliveryState.Pending"/> or
     /// <see cref="DeliveryState.Retrying"/> with a next attempt time not after now, or
-    /// <see cref="DeliveryState.Leased"/> with an expired lease), skipping rows another dispatcher holds. Each claimed
+    /// <see cref="DeliveryState.Leased"/> with an expired lease), skipping rows another dispatcher holds and rows whose
+    /// destination circuit is not closed (card M4-04). A destination whose open circuit has waited out its open time, or
+    /// whose half-open probe lease expired, gets exactly one probe row: the claim takes the probe with a conditional
+    /// update on the locked <c>destination_health</c> row, so concurrent dispatchers cannot both take it. Each claimed
     /// row becomes <see cref="DeliveryState.Leased"/> with a lease of <paramref name="lease"/>, a new claim token, and
     /// its attempt count raised by one.
     /// </summary>
@@ -30,7 +33,27 @@ public interface IOutboxStore
     /// <param name="outcome">The state, next attempt time, and error code to record.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     Task<bool> CompleteAsync(Guid deliveryId, Guid claimToken, DeliveryOutcome outcome, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Counts one attempt's outcome toward its destination's circuit (card M4-04): locks the destination's
+    /// <c>destination_health</c> row (creating it closed at generation 0 if missing), applies
+    /// <see cref="DestinationCircuit.ApplyOutcome"/> on the database clock, and writes the result. When a half-open
+    /// circuit closes, the destination's due rows are released with next attempt times spread by
+    /// <see cref="DestinationCircuit.ReleaseDelays"/>. Call it only for an attempt whose completion was recorded.
+    /// </summary>
+    /// <param name="report">The destination, the generation the row was claimed under, and whether the attempt succeeded.</param>
+    /// <param name="options">The circuit settings.</param>
+    /// <param name="random">The jitter source for released rows.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>The destination's circuit after the report.</returns>
+    Task<DestinationHealth> ReportOutcomeAsync(CircuitReport report, CircuitOptions options, Random random, CancellationToken cancellationToken);
 }
+
+/// <summary>One attempt's outcome, as the circuit sees it.</summary>
+/// <param name="SubscriptionId">The delivery's subscription; its destination key is <see cref="DestinationCircuit.KeyFor"/>.</param>
+/// <param name="Generation">The <see cref="OutboxDelivery.CircuitGeneration"/> the row was claimed under.</param>
+/// <param name="Succeeded">Whether the attempt succeeded.</param>
+public sealed record CircuitReport(Guid SubscriptionId, long Generation, bool Succeeded);
 
 /// <summary>What one attempt leaves on its outbox row.</summary>
 /// <param name="State">

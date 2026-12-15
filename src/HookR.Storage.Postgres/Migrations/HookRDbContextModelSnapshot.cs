@@ -78,6 +78,62 @@ namespace HookR.Storage.Postgres.Migrations
                     b.ToTable("card_data_rejections", (string)null);
                 });
 
+            modelBuilder.Entity("HookR.Storage.Postgres.Entities.DestinationHealthRow", b =>
+                {
+                    b.Property<string>("TenantId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<string>("DestinationKey")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("destination_key");
+
+                    b.Property<string>("CircuitState")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("circuit_state");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint")
+                        .HasColumnName("generation");
+
+                    b.Property<int?>("MaxConcurrency")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_concurrency");
+
+                    b.Property<DateTimeOffset?>("OpenUntil")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("open_until");
+
+                    b.Property<DateTimeOffset?>("ProbeLeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("probe_lease_expires_at");
+
+                    b.Property<int>("WindowFailures")
+                        .HasColumnType("integer")
+                        .HasColumnName("window_failures");
+
+                    b.Property<DateTimeOffset>("WindowStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("window_started_at");
+
+                    b.Property<int>("WindowSuccesses")
+                        .HasColumnType("integer")
+                        .HasColumnName("window_successes");
+
+                    b.HasKey("TenantId", "DestinationKey")
+                        .HasName("pk_destination_health");
+
+                    b.ToTable("destination_health", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_destination_health_state", "circuit_state IN ('Closed', 'Open', 'HalfOpen')");
+                        });
+                });
+
             modelBuilder.Entity("HookR.Storage.Postgres.Entities.InboxEventRow", b =>
                 {
                     b.Property<Guid>("Id")

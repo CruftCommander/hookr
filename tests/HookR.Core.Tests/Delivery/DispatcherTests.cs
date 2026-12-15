@@ -209,6 +209,44 @@ public sealed class DispatcherTests
     }
 
     [Fact]
+    public async Task A_recorded_attempt_reports_its_outcome_and_claim_generation_to_the_circuit()
+    {
+        var first = Claimed() with { CircuitGeneration = 7 };
+        var second = Claimed() with { CircuitGeneration = 3 };
+        var store = new FakeStore(first, second);
+        var random = new Random(Seed);
+
+        await new Dispatcher(
+            store,
+            new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success)),
+            Options,
+            _clock,
+            random).RunOnceAsync(Ct);
+        var failingStore = new FakeStore(second);
+        await new Dispatcher(failingStore, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock, random)
+            .RunOnceAsync(Ct);
+
+        store.Reports.Select(r => r.Report).OrderBy(r => r.Generation).ShouldBe(
+            [new CircuitReport(second.SubscriptionId, 3, true), new CircuitReport(first.SubscriptionId, 7, true)]);
+        store.Reports.ShouldAllBe(r => r.Options == Options.Circuit && r.Random == random);
+        failingStore.Reports.ShouldHaveSingleItem().Report.ShouldBe(new CircuitReport(second.SubscriptionId, 3, false));
+    }
+
+    [Fact]
+    public async Task A_lost_lease_or_a_max_age_dead_letter_reports_nothing_to_the_circuit()
+    {
+        var lost = new FakeStore(Claimed()) { CompleteResult = false };
+        await new Dispatcher(lost, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock).RunOnceAsync(Ct);
+
+        var expired = new FakeStore(Claimed(createdAt: Now - Options.Retry.MaxAge - TimeSpan.FromSeconds(1)));
+        await new Dispatcher(expired, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success)), Options, _clock).RunOnceAsync(Ct);
+
+        lost.Reports.ShouldBeEmpty();
+        expired.Completed.ShouldHaveSingleItem().Outcome.LastErrorCode.ShouldBe(Dispatcher.MaxAgeErrorCode);
+        expired.Reports.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Failure_and_Success_build_the_expected_results()
     {
         DeliveryAttemptResult.Success.ShouldBe(new DeliveryAttemptResult(true, null, null));
@@ -246,6 +284,18 @@ public sealed class DispatcherTests
             }
 
             return Task.FromResult(CompleteResult);
+        }
+
+        public List<(CircuitReport Report, CircuitOptions Options, Random Random)> Reports { get; } = [];
+
+        public Task<DestinationHealth> ReportOutcomeAsync(CircuitReport report, CircuitOptions options, Random random, CancellationToken cancellationToken)
+        {
+            lock (Reports)
+            {
+                Reports.Add((report, options, random));
+            }
+
+            return Task.FromResult(DestinationHealth.New(DestinationCircuit.KeyFor(report.SubscriptionId), Now));
         }
     }
 }
