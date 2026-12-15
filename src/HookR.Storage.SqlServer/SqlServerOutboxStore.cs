@@ -24,6 +24,9 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         "id, inbox_event_id, subscription_id, state, attempt_count, next_attempt_at, lease_expires_at, claim_token, " +
         "idempotency_key, replay_id, created_at, last_error_code";
 
+    // A claim that keeps losing its candidates to other dispatchers stops after this many rounds and returns what it has.
+    private const int MaxClaimRounds = 5;
+
     // The state names come from the state machine's table (card M4-01), so the claim can only make moves it allows.
     private static readonly string DueCondition = $"""
         ((o.state IN ({OutboxSql.DueStates}) AND o.next_attempt_at <= @now)
@@ -48,7 +51,9 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
     // Two steps. First the candidates are read without update locks: an UPDLOCK scan would keep its locks on rows the
     // circuit filter then rejects until the transaction ends, which would hide an open destination's rows from the
     // dispatcher taking its probe. Then the update locks each candidate by id, skips any another dispatcher took in
-    // between, and checks again that it is due. Rows whose destination has no health row, or a closed one, carry that
+    // between, and checks again that it is due. Two dispatchers that read the same candidates collide, and the slower
+    // one claims none of them, so ClaimAsync runs another round while candidates were found but not all were claimed.
+    // Rows whose destination has no health row, or a closed one, carry that
     // generation (0 when there is no row); a destination with an open or half-open circuit costs no claim here
     // (card M4-04). The health row is read without READPAST, since skipping a locked one would make an open circuit look
     // closed, and by a forced seek, so a claim waits only on a report for a destination it is about to claim.
@@ -67,6 +72,7 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
           AND (h.circuit_state IS NULL OR h.circuit_state = '{CircuitState.Closed}')
         ORDER BY o.next_attempt_at, o.id;
         {ClaimUpdate}
+        SELECT COUNT(*) FROM @due;
         """;
 
     // Circuits that may be waiting for a probe and have a due row. UPDLOCK with READPAST makes the probe a conditional
@@ -172,12 +178,17 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
                     claimed.AddRange(await ReadClaimsAsync(command, cancellationToken).ConfigureAwait(false));
                 }
 
-                if (claimed.Count < maxCount)
+                for (var round = 0; round < MaxClaimRounds && claimed.Count < maxCount; round++)
                 {
                     Prepare(command, ClaimSql, tenantId);
                     command.Parameters.Add(new SqlParameter("@max", SqlDbType.Int) { Value = maxCount - claimed.Count });
                     command.Parameters.Add(new SqlParameter("@lease_us", SqlDbType.BigInt) { Value = Microseconds(lease) });
-                    claimed.AddRange(await ReadClaimsAsync(command, cancellationToken).ConfigureAwait(false));
+                    var (claims, candidates) = await ReadClaimRoundAsync(command, cancellationToken).ConfigureAwait(false);
+                    claimed.AddRange(claims);
+                    if (claims.Count == candidates)
+                    {
+                        break; // every candidate claimed, or none left to find
+                    }
                 }
 
                 return (IReadOnlyList<OutboxDelivery>)claimed;
@@ -312,6 +323,24 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         Prepare(command, ReleaseSql, tenantId);
         command.Parameters.Add(new SqlParameter("@released", SqlDbType.NVarChar, -1) { Value = released });
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(IReadOnlyList<OutboxDelivery> Claims, int Candidates)> ReadClaimRoundAsync(
+        DbCommand command, CancellationToken cancellationToken)
+    {
+        var claimed = new List<OutboxDelivery>();
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                claimed.Add(OutboxSql.ReadClaimedWithGeneration(reader));
+            }
+
+            await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            return (claimed, reader.GetInt32(0));
+        }
     }
 
     private static async Task<IReadOnlyList<OutboxDelivery>> ReadClaimsAsync(DbCommand command, CancellationToken cancellationToken)
