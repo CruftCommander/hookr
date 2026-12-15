@@ -35,6 +35,19 @@ public sealed class DispatcherRegistrationTests
         }));
 
     [Fact]
+    public void Startup_fails_for_an_invalid_retry_policy_and_names_the_setting()
+    {
+        var error = Should.Throw<OptionsValidationException>(() => ValidateStartup(new Dictionary<string, string?>
+        {
+            ["HookR:Dispatcher:Retry:MaxAttempts"] = "0",
+            ["HookR:Dispatcher:Retry:MaxAge"] = "1.00:00:00",
+        }));
+
+        error.Message.ShouldContain("HookR:Dispatcher:Retry:MaxAttempts must be at least 1.");
+        error.Message.ShouldNotContain("MaxAge");
+    }
+
+    [Fact]
     public void The_registration_builds_a_dispatcher_and_the_background_service()
     {
         using var provider = Build(new Dictionary<string, string?>(), new QueueStore(), new CountingSink());
@@ -140,6 +153,8 @@ public sealed class DispatcherRegistrationTests
 
     private sealed class QueueStore : IOutboxStore
     {
+        private static readonly DateTimeOffset FarFuture = new(2100, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
         private readonly Queue<OutboxDelivery> _due = new();
         private int _completed;
         private int _enqueued;
@@ -157,9 +172,11 @@ public sealed class DispatcherRegistrationTests
             _enqueued += count;
             for (var i = 0; i < count; i++)
             {
+                // Written "in the future" by a fixed date, so the real clock these service tests run on never puts the row
+                // past its maximum age (M4-03) and every row reaches the sink.
                 _due.Enqueue(new OutboxDelivery(
-                    Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), DeliveryState.Leased, 1, DateTimeOffset.UnixEpoch,
-                    DateTimeOffset.UnixEpoch, Guid.NewGuid(), "key", null, DateTimeOffset.UnixEpoch, null));
+                    Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), DeliveryState.Leased, 1, FarFuture,
+                    FarFuture, Guid.NewGuid(), "key", null, FarFuture, null));
             }
         }
 

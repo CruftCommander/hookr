@@ -18,11 +18,8 @@ public sealed class DispatcherOptions
     /// <summary>The per-attempt timeout (Polly). An attempt that runs longer fails with the code <c>timeout</c>.</summary>
     public TimeSpan AttemptTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>
-    /// How long a failed row waits before its next claim when the destination gave no <c>Retry-After</c>. A fixed delay
-    /// until card M4-03 brings the subscription's retry policy.
-    /// </summary>
-    public TimeSpan RetryDelay { get; set; } = TimeSpan.FromSeconds(30);
+    /// <summary>The retry policy every delivery uses until subscriptions carry their own (M5).</summary>
+    public RetryPolicy Retry { get; set; } = new();
 
     /// <summary>How long the dispatcher waits after a claim that found nothing.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
@@ -36,7 +33,7 @@ public sealed class DispatcherOptions
             errors.Add($"{SectionName}:BatchSize must be at least 1.");
         }
 
-        foreach (var (name, value) in new[] { (nameof(Lease), Lease), (nameof(AttemptTimeout), AttemptTimeout), (nameof(RetryDelay), RetryDelay), (nameof(PollInterval), PollInterval) })
+        foreach (var (name, value) in new[] { (nameof(Lease), Lease), (nameof(AttemptTimeout), AttemptTimeout), (nameof(PollInterval), PollInterval) })
         {
             if (value <= TimeSpan.Zero)
             {
@@ -51,6 +48,7 @@ public sealed class DispatcherOptions
                 "so an attempt always ends before its lease does.");
         }
 
+        errors.AddRange(Retry.Validate($"{SectionName}:{nameof(Retry)}"));
         return errors;
     }
 }

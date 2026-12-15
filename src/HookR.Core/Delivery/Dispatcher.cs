@@ -18,13 +18,23 @@ public sealed class Dispatcher
     /// <summary>The code recorded when the sink throws instead of returning a result.</summary>
     public const string SinkErrorCode = "sink_error";
 
+    /// <summary>The code recorded when a row is past its maximum age at its next check, before any attempt.</summary>
+    public const string MaxAgeErrorCode = "max_age";
+
     private readonly IOutboxStore _store;
     private readonly IDeliverySink _sink;
     private readonly DispatcherOptions _options;
     private readonly ResiliencePipeline _attemptTimeout;
+    private readonly TimeProvider _timeProvider;
+    private readonly Random _random;
 
     /// <summary>Creates a dispatcher. The options must already be valid (startup validation).</summary>
-    public Dispatcher(IOutboxStore store, IDeliverySink sink, DispatcherOptions options, TimeProvider timeProvider)
+    /// <param name="store">The outbox.</param>
+    /// <param name="sink">Where deliveries go.</param>
+    /// <param name="options">Batch, lease, timeout, and retry settings.</param>
+    /// <param name="timeProvider">The clock for the attempt timeout and the maximum-age check.</param>
+    /// <param name="random">The jitter source; <see cref="Random.Shared"/> when null. Tests pass a seeded one.</param>
+    public Dispatcher(IOutboxStore store, IDeliverySink sink, DispatcherOptions options, TimeProvider timeProvider, Random? random = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(sink);
@@ -40,6 +50,8 @@ public sealed class Dispatcher
         _store = store;
         _sink = sink;
         _options = options;
+        _timeProvider = timeProvider;
+        _random = random ?? Random.Shared;
         _attemptTimeout = new ResiliencePipelineBuilder { TimeProvider = timeProvider }
             .AddTimeout(options.AttemptTimeout)
             .Build();
@@ -63,31 +75,54 @@ public sealed class Dispatcher
 
     private async Task<(bool Recorded, DeliveryState State)> AttemptAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
     {
-        DeliveryAttemptResult result;
+        var policy = _options.Retry;
+        var outcome = RetrySchedule.IsPastMaxAge(policy, delivery.CreatedAt, _timeProvider.GetUtcNow())
+            ? new DeliveryOutcome(DeliveryState.DeadLettered, null, MaxAgeErrorCode)
+            : OutcomeOf(await AttemptOnceAsync(delivery, cancellationToken).ConfigureAwait(false), delivery.AttemptCount, policy);
+
+        // Fenced: false means the lease was lost (expired, reclaimed, cancelled, or erased), and the result is dropped.
+        var recorded = await _store.CompleteAsync(delivery.Id, delivery.ClaimToken!.Value, outcome, cancellationToken).ConfigureAwait(false);
+        return (recorded, outcome.State);
+    }
+
+    private async Task<DeliveryAttemptResult> AttemptOnceAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
+    {
         try
         {
-            result = await _attemptTimeout.ExecuteAsync(
+            return await _attemptTimeout.ExecuteAsync(
                 static async (state, token) => await state.Sink.DeliverAsync(state.Delivery, token).ConfigureAwait(false),
                 (Sink: _sink, Delivery: delivery),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (TimeoutRejectedException)
         {
-            result = DeliveryAttemptResult.Failure(TimeoutErrorCode);
+            return DeliveryAttemptResult.Failure(TimeoutErrorCode);
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Any sink failure is a failed attempt; the code never carries the exception text, which may hold a body.
-            result = DeliveryAttemptResult.Failure(SinkErrorCode);
+            return DeliveryAttemptResult.Failure(SinkErrorCode);
+        }
+    }
+
+    // attemptCount already includes this attempt: the claim adds one before the attempt runs.
+    private DeliveryOutcome OutcomeOf(DeliveryAttemptResult result, int attemptCount, RetryPolicy policy)
+    {
+        if (result.Succeeded)
+        {
+            return new DeliveryOutcome(DeliveryState.Delivered, null, null);
         }
 
-        var outcome = result.Succeeded
-            ? new DeliveryOutcome(DeliveryState.Delivered, null, null)
-            : new DeliveryOutcome(DeliveryState.Retrying, result.RetryAfter ?? _options.RetryDelay, result.ErrorCode ?? SinkErrorCode);
+        var errorCode = result.ErrorCode ?? SinkErrorCode;
+        if (attemptCount >= policy.MaxAttempts)
+        {
+            return new DeliveryOutcome(DeliveryState.DeadLettered, null, errorCode);
+        }
 
-        // Fenced: false means the lease was lost (expired, reclaimed, cancelled, or erased), and the result is dropped.
-        var recorded = await _store.CompleteAsync(delivery.Id, delivery.ClaimToken!.Value, outcome, cancellationToken).ConfigureAwait(false);
-        return (recorded, outcome.State);
+        var delay = result.RetryAfter is { } requested
+            ? RetrySchedule.Cap(policy, requested)
+            : RetrySchedule.Backoff(policy, attemptCount, _random);
+        return new DeliveryOutcome(DeliveryState.Retrying, delay, errorCode);
     }
 }
 
