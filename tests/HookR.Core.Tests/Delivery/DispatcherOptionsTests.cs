@@ -23,6 +23,7 @@ public sealed class DispatcherOptionsTests
         var errors = new DispatcherOptions
         {
             BatchSize = 0,
+            MaxConcurrencyPerDestination = 0,
             Lease = TimeSpan.FromMinutes(5),
             AttemptTimeout = TimeSpan.Zero,
             PollInterval = TimeSpan.Zero,
@@ -31,6 +32,7 @@ public sealed class DispatcherOptionsTests
         errors.ShouldBe(
         [
             "HookR:Dispatcher:BatchSize must be at least 1.",
+            "HookR:Dispatcher:MaxConcurrencyPerDestination must be at least 1.",
             "HookR:Dispatcher:AttemptTimeout must be greater than zero.",
             "HookR:Dispatcher:PollInterval must be greater than zero.",
         ]);

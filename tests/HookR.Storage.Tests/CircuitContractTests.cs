@@ -29,7 +29,7 @@ public abstract partial class StorageContractTests
         var store = CreateOutboxStore(tenant);
         var options = new CircuitOptions { FailureThreshold = 3 };
 
-        var claims = await store.ClaimAsync(10, LongLease, Ct);
+        var claims = await store.ClaimAsync(10, LongLease, NoCap, Ct);
         claims.Count.ShouldBe(6);
         claims.ShouldAllBe(c => c.CircuitGeneration == 0, "no destination has a health row yet");
         foreach (var claim in claims.Where(c => c.SubscriptionId == subscription))
@@ -47,7 +47,7 @@ public abstract partial class StorageContractTests
         health.Generation.ShouldBe(1, "the fourth and fifth reports carried generation 0 and did not count");
         health.OpenUntil.ShouldNotBeNull();
 
-        var next = (await store.ClaimAsync(10, LongLease, Ct)).ShouldHaveSingleItem("only the closed destination's row is claimed");
+        var next = (await store.ClaimAsync(10, LongLease, NoCap, Ct)).ShouldHaveSingleItem("only the closed destination's row is claimed");
         next.SubscriptionId.ShouldBe(other);
         next.CircuitGeneration.ShouldBe(0);
         var rows = await ReadRowsAsync(tenant, eventIds);
@@ -64,7 +64,7 @@ public abstract partial class StorageContractTests
         await ExpireCircuitWaitAsync(tenant, key);
         var dispatchers = Enumerable.Range(0, 3).Select(_ => CreateOutboxStore(tenant)).ToArray();
 
-        var claims = (await Task.WhenAll(dispatchers.Select(store => store.ClaimAsync(10, LongLease, Ct)))).SelectMany(c => c).ToList();
+        var claims = (await Task.WhenAll(dispatchers.Select(store => store.ClaimAsync(10, LongLease, NoCap, Ct)))).SelectMany(c => c).ToList();
 
         var probe = claims.ShouldHaveSingleItem();
         probe.SubscriptionId.ShouldBe(subscription);
@@ -74,7 +74,7 @@ public abstract partial class StorageContractTests
         health.State.ShouldBe(CircuitState.HalfOpen);
         health.Generation.ShouldBe(2);
         health.ProbeLeaseExpiresAt.ShouldNotBeNull();
-        (await dispatchers[0].ClaimAsync(10, LongLease, Ct)).ShouldBeEmpty("the probe lease is live");
+        (await dispatchers[0].ClaimAsync(10, LongLease, NoCap, Ct)).ShouldBeEmpty("the probe lease is live");
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public abstract partial class StorageContractTests
         var key = DestinationCircuit.KeyFor(subscription);
         await ExpireCircuitWaitAsync(tenant, key);
         var store = CreateOutboxStore(tenant);
-        var probe = (await store.ClaimAsync(10, LongLease, Ct)).ShouldHaveSingleItem();
+        var probe = (await store.ClaimAsync(10, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
         var options = new CircuitOptions { FailureThreshold = 1 };
         var halfOpen = (await ReadDestinationHealthAsync(tenant, key)).ShouldNotBeNull();
 
@@ -112,7 +112,7 @@ public abstract partial class StorageContractTests
         var store = CreateOutboxStore(tenant);
         var options = new CircuitOptions { FailureThreshold = 1, ReleaseJitter = TimeSpan.FromMinutes(10) };
 
-        var probe = (await store.ClaimAsync(1, LongLease, Ct)).ShouldHaveSingleItem();
+        var probe = (await store.ClaimAsync(1, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
         (await store.CompleteAsync(probe.Id, probe.ClaimToken!.Value, Delivered, Ct)).ShouldBeTrue();
         var closed = await store.ReportOutcomeAsync(new CircuitReport(subscription, probe.CircuitGeneration, true), options, new Random(ReleaseSeed), Ct);
 
@@ -122,7 +122,7 @@ public abstract partial class StorageContractTests
         released.Count.ShouldBe(20);
         released.Select(r => r.NextAttemptAt).Distinct().Count().ShouldBe(20, "no two released rows share a next attempt time");
         released.ShouldAllBe(r => r.NextAttemptAt > probe.NextAttemptAt && r.NextAttemptAt <= probe.LeaseExpiresAt!.Value + options.ReleaseJitter);
-        (await store.ClaimAsync(30, LongLease, Ct)).ShouldBeEmpty("the released rows wait out their jitter");
+        (await store.ClaimAsync(30, LongLease, NoCap, Ct)).ShouldBeEmpty("the released rows wait out their jitter");
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public abstract partial class StorageContractTests
         var seeded = await SeedDestinationAsync(tenant, rows);
         var store = CreateOutboxStore(tenant);
         var options = new CircuitOptions { FailureThreshold = 1 };
-        foreach (var claim in await store.ClaimAsync(rows, LongLease, Ct))
+        foreach (var claim in await store.ClaimAsync(rows, LongLease, NoCap, Ct))
         {
             (await store.CompleteAsync(claim.Id, claim.ClaimToken!.Value, RetryNow, Ct)).ShouldBeTrue();
             await store.ReportOutcomeAsync(new CircuitReport(seeded.Subscription, claim.CircuitGeneration, false), options, new Random(1), Ct);

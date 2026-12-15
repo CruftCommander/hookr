@@ -22,11 +22,18 @@ internal static class OutboxSql
     public const string HealthColumns =
         "circuit_state, open_until, generation, probe_lease_expires_at, window_started_at, window_successes, window_failures";
 
+    /// <summary>
+    /// How many candidate destinations a claim reads per row it still wants. More than one, because another dispatcher
+    /// may be claiming the first few, and a skipped destination should not leave the claim short.
+    /// </summary>
+    public const int CandidateFactor = 4;
+
     private static readonly DeliveryState[] Outcomes = [DeliveryState.Delivered, DeliveryState.Retrying, DeliveryState.DeadLettered];
 
-    public static void ValidateClaim(int maxCount, TimeSpan lease)
+    public static void ValidateClaim(int maxCount, TimeSpan lease, int defaultMaxConcurrency)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(defaultMaxConcurrency);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lease, TimeSpan.Zero);
     }
 
@@ -99,4 +106,21 @@ internal static class OutboxSql
 
     private static DateTimeOffset? NullableTime(DbDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<DateTimeOffset>(ordinal);
+
+    /// <summary>Reads a locked destination's circuit state, generation, and cap (null for the default).</summary>
+    public static (CircuitState State, long Generation, int? MaxConcurrency) ReadLockedHealth(DbDataReader reader) => (
+        Enum.Parse<CircuitState>(reader.GetString(0)),
+        reader.GetInt64(1),
+        reader.GetValue(2) as int?);
+
+    /// <summary>
+    /// How many rows a claim may take for one locked destination: none unless its circuit is closed; otherwise its cap
+    /// minus its unexpired leases, and never more than the claim still wants.
+    /// </summary>
+    public static int Room(DestinationSlot slot, int defaultMaxConcurrency, int wanted) => slot.State == CircuitState.Closed
+        ? Math.Min((slot.MaxConcurrency ?? defaultMaxConcurrency) - slot.Leased, wanted)
+        : 0;
 }
+
+/// <summary>A destination's health row as the claim sees it under its lock.</summary>
+internal sealed record DestinationSlot(CircuitState State, long Generation, int? MaxConcurrency, int Leased);

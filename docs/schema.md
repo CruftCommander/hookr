@@ -143,7 +143,7 @@ One row per destination: the circuit breaker (plan, Request flow, step 6) and th
 
 In M4 each subscription is its own destination: `destination_key` is the subscription id in lowercase hyphenated form (card M4-04); M5 switches it to the subscription's destination with no schema change. The SQL Server key is nonclustered, because 64 plus 500 characters can pass the 900-byte clustered key limit, and the table clusters on `tenant_id`.
 
-From M4-05, the claim locks this row first (`FOR UPDATE`, or `UPDLOCK` without `READPAST`), so claims for one destination are serialized and the cap holds across instances.
+The bulkhead (card M4-05) caps each destination's unexpired leases at `max_concurrency`, or at `HookR:Dispatcher:MaxConcurrencyPerDestination` (default 10) when it is null. The claim creates the destination's row if missing and locks it (`FOR UPDATE`, or `UPDLOCK` without `READPAST`) before it counts leases and claims rows, waiting for any claim, report, or probe that holds it, so claims for one destination are serialized and the cap holds across instances. Claims take these locks in key order, and half-open probes are taken last with skip-locked locks that never wait, so no lock holder waits on a claim and claims cannot deadlock. The lease count runs in its own statement after the lock, so it sees the leases of the claim whose commit released the lock.
 
 ### `subscriptions` (M5)
 

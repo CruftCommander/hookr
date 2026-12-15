@@ -180,7 +180,7 @@ public sealed class DispatcherRegistrationTests
             }
         }
 
-        public Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, int defaultMaxConcurrency, CancellationToken cancellationToken)
         {
             lock (_due)
             {

@@ -33,7 +33,7 @@ public sealed class DispatcherTests
         completed.Id.ShouldBe(delivery.Id);
         completed.Token.ShouldBe(delivery.ClaimToken!.Value);
         completed.Outcome.ShouldBe(new DeliveryOutcome(DeliveryState.Delivered, null, null));
-        store.ClaimedWith.ShouldBe((Options.BatchSize, Options.Lease));
+        store.ClaimedWith.ShouldBe((Options.BatchSize, Options.Lease, Options.MaxConcurrencyPerDestination));
     }
 
     [Fact]
@@ -266,13 +266,13 @@ public sealed class DispatcherTests
     {
         public bool CompleteResult { get; init; } = true;
 
-        public (int MaxCount, TimeSpan Lease)? ClaimedWith { get; private set; }
+        public (int MaxCount, TimeSpan Lease, int DefaultMaxConcurrency)? ClaimedWith { get; private set; }
 
         public List<(Guid Id, Guid Token, DeliveryOutcome Outcome)> Completed { get; } = [];
 
-        public Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, int defaultMaxConcurrency, CancellationToken cancellationToken)
         {
-            ClaimedWith = (maxCount, lease);
+            ClaimedWith = (maxCount, lease, defaultMaxConcurrency);
             return Task.FromResult<IReadOnlyList<OutboxDelivery>>(claimable);
         }
 
