@@ -84,6 +84,18 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
     protected override IInboxStore CreateInboxStoreFor(string tenantId) =>
         new SqlServerInboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
+    protected override IDeliveryRecoveryStore CreateRecoveryStore(string tenantId) =>
+        new SqlServerDeliveryRecoveryStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
+    protected override async Task SetDeliveryAsync(string tenantId, Guid deliveryId, DeliveryState state, int attemptCount)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        var row = await context.OutboxDeliveries.SingleAsync(d => d.TenantId == tenantId && d.Id == deliveryId, Ct);
+        row.State = state;
+        row.AttemptCount = attemptCount;
+        await context.SaveChangesAsync(Ct);
+    }
+
     protected override IOutboxStore CreateOutboxStore(string tenantId) =>
         new SqlServerOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
