@@ -64,7 +64,7 @@ public sealed class Dispatcher
     /// </summary>
     public async Task<DispatchSummary> RunOnceAsync(CancellationToken cancellationToken)
     {
-        var claimed = await _store.ClaimAsync(_options.BatchSize, _options.Lease, cancellationToken).ConfigureAwait(false);
+        var claimed = await _store.ClaimAsync(_options.BatchSize, _options.Lease, _options.MaxConcurrencyPerDestination, cancellationToken).ConfigureAwait(false);
         var outcomes = await Task.WhenAll(claimed.Select(delivery => AttemptAsync(delivery, cancellationToken))).ConfigureAwait(false);
         return new DispatchSummary(
             claimed.Count,

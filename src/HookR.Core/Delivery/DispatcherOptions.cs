@@ -21,6 +21,12 @@ public sealed class DispatcherOptions
     /// <summary>The retry policy every delivery uses until subscriptions carry their own (M5).</summary>
     public RetryPolicy Retry { get; set; } = new();
 
+    /// <summary>
+    /// The most deliveries one destination may have in flight across every dispatcher (the bulkhead, card M4-05), unless
+    /// its <c>destination_health.max_concurrency</c> sets its own.
+    /// </summary>
+    public int MaxConcurrencyPerDestination { get; set; } = 10;
+
     /// <summary>When a destination's circuit opens and how it recovers (card M4-04).</summary>
     public CircuitOptions Circuit { get; set; } = new();
 
@@ -34,6 +40,11 @@ public sealed class DispatcherOptions
         if (BatchSize <= 0)
         {
             errors.Add($"{SectionName}:BatchSize must be at least 1.");
+        }
+
+        if (MaxConcurrencyPerDestination <= 0)
+        {
+            errors.Add($"{SectionName}:MaxConcurrencyPerDestination must be at least 1.");
         }
 
         foreach (var (name, value) in new[] { (nameof(Lease), Lease), (nameof(AttemptTimeout), AttemptTimeout), (nameof(PollInterval), PollInterval) })

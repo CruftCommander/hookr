@@ -41,20 +41,35 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         RETURNING {string.Join(", ", Columns.Split(", ").Select(column => "o." + column))}, due.generation
         """;
 
-    // Rows whose destination has no health row, or a closed one, carry that generation (0 when there is no row). A
-    // destination with an open or half-open circuit costs no claim here (card M4-04).
-    private static readonly string ClaimSql = $"""
-        WITH due AS (
-            SELECT o.id, coalesce(h.generation, 0) AS generation
-            FROM outbox_deliveries o
-            LEFT JOIN destination_health h ON h.tenant_id = o.tenant_id AND h.destination_key = o.subscription_id::text
-            WHERE o.tenant_id = @tenant
-              AND {DueCondition}
-              AND (h.circuit_state IS NULL OR h.circuit_state = '{CircuitState.Closed}')
-            ORDER BY o.next_attempt_at, o.id
-            LIMIT @max
-            FOR UPDATE OF o SKIP LOCKED)
-        {ClaimUpdate}
+    // Destinations with due rows and no open or half-open circuit, earliest due first. Read without locks: each is then
+    // locked and checked on its own (the bulkhead, card M4-05).
+    private static readonly string CandidatesSql = $"""
+        SELECT o.subscription_id
+        FROM outbox_deliveries o
+        LEFT JOIN destination_health h ON h.tenant_id = o.tenant_id AND h.destination_key = o.subscription_id::text
+        WHERE o.tenant_id = @tenant
+          AND {DueCondition}
+          AND (h.circuit_state IS NULL OR h.circuit_state = '{CircuitState.Closed}')
+        GROUP BY o.subscription_id
+        ORDER BY min(o.next_attempt_at), o.subscription_id
+        LIMIT @destinations
+        """;
+
+    // Creates the destination's health row if missing, then locks it. SKIP LOCKED: a destination another dispatcher is
+    // claiming or reporting on is skipped this time, so claims for one destination never overlap and the cap holds,
+    // and no claim waits on another. The unexpired leases are counted in a statement of their own, after the lock:
+    // a statement sees the rows committed when it began, and a count inside the locking statement could miss the
+    // leases of the claim whose commit released the lock.
+    private const string LockDestinationSql = """
+        INSERT INTO destination_health (tenant_id, destination_key, circuit_state, generation, window_started_at, window_successes, window_failures)
+        VALUES (@tenant, @key, 'Closed', 0, now(), 0, 0)
+        ON CONFLICT (tenant_id, destination_key) DO NOTHING;
+        SELECT circuit_state, generation, max_concurrency
+        FROM destination_health
+        WHERE tenant_id = @tenant AND destination_key = @key
+        FOR UPDATE SKIP LOCKED;
+        SELECT count(*)::integer FROM outbox_deliveries
+        WHERE tenant_id = @tenant AND subscription_id = @subscription AND state = 'Leased' AND lease_expires_at > now();
         """;
 
     // Circuits that may be waiting for a probe and have a due row. SKIP LOCKED makes the probe a conditional update:
@@ -71,13 +86,13 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         FOR UPDATE OF h SKIP LOCKED
         """;
 
-    private static readonly string ProbeClaimSql = $"""
+    private static readonly string DestinationClaimSql = $"""
         WITH due AS (
             SELECT o.id, @generation AS generation
             FROM outbox_deliveries o
             WHERE o.tenant_id = @tenant AND o.subscription_id = @subscription AND {DueCondition}
             ORDER BY o.next_attempt_at, o.id
-            LIMIT 1
+            LIMIT @max
             FOR UPDATE SKIP LOCKED)
         {ClaimUpdate}
         """;
@@ -138,9 +153,10 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         """;
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(
+        int maxCount, TimeSpan lease, int defaultMaxConcurrency, CancellationToken cancellationToken)
     {
-        OutboxSql.ValidateClaim(maxCount, lease);
+        OutboxSql.ValidateClaim(maxCount, lease, defaultMaxConcurrency);
 
         return await InTenantTransactionAsync(
             async (command, tenantId) =>
@@ -148,19 +164,24 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
                 var claimed = new List<OutboxDelivery>();
                 foreach (var probe in await TakeProbesAsync(command, tenantId, maxCount, lease, cancellationToken).ConfigureAwait(false))
                 {
-                    Prepare(command, ProbeClaimSql, tenantId);
-                    command.Parameters.Add(new NpgsqlParameter("subscription", Guid.Parse(probe.DestinationKey)));
-                    command.Parameters.Add(new NpgsqlParameter("generation", NpgsqlDbType.Bigint) { Value = probe.Generation });
-                    command.Parameters.Add(new NpgsqlParameter("lease", NpgsqlDbType.Interval) { Value = lease });
-                    claimed.AddRange(await ReadClaimsAsync(command, cancellationToken).ConfigureAwait(false));
+                    claimed.AddRange(await ClaimDestinationAsync(
+                        command, tenantId, Guid.Parse(probe.DestinationKey), probe.Generation, 1, lease, cancellationToken).ConfigureAwait(false));
                 }
 
-                if (claimed.Count < maxCount)
+                foreach (var subscription in await CandidatesAsync(command, tenantId, maxCount - claimed.Count, cancellationToken).ConfigureAwait(false))
                 {
-                    Prepare(command, ClaimSql, tenantId);
-                    command.Parameters.Add(new NpgsqlParameter("max", maxCount - claimed.Count));
-                    command.Parameters.Add(new NpgsqlParameter("lease", NpgsqlDbType.Interval) { Value = lease });
-                    claimed.AddRange(await ReadClaimsAsync(command, cancellationToken).ConfigureAwait(false));
+                    if (claimed.Count == maxCount)
+                    {
+                        break;
+                    }
+
+                    var slot = await LockDestinationAsync(command, tenantId, subscription, cancellationToken).ConfigureAwait(false);
+                    var room = OutboxSql.Room(slot, defaultMaxConcurrency, maxCount - claimed.Count);
+                    if (room > 0)
+                    {
+                        claimed.AddRange(await ClaimDestinationAsync(
+                            command, tenantId, subscription, slot!.Generation, room, lease, cancellationToken).ConfigureAwait(false));
+                    }
                 }
 
                 return (IReadOnlyList<OutboxDelivery>)claimed;
@@ -227,6 +248,57 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
                 return after;
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<Guid>> CandidatesAsync(
+        DbCommand command, string tenantId, int remaining, CancellationToken cancellationToken)
+    {
+        Prepare(command, CandidatesSql, tenantId);
+        command.Parameters.Add(new NpgsqlParameter("destinations", remaining * OutboxSql.CandidateFactor));
+        var subscriptions = new List<Guid>();
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                subscriptions.Add(reader.GetGuid(0));
+            }
+        }
+
+        // Health rows are created in key order, so two claims inserting the same new keys cannot wait on each other.
+        return [.. subscriptions.OrderBy(DestinationCircuit.KeyFor, StringComparer.Ordinal)];
+    }
+
+    private static async Task<DestinationSlot?> LockDestinationAsync(
+        DbCommand command, string tenantId, Guid subscription, CancellationToken cancellationToken)
+    {
+        Prepare(command, LockDestinationSql, tenantId);
+        command.Parameters.Add(new NpgsqlParameter("key", DestinationCircuit.KeyFor(subscription)));
+        command.Parameters.Add(new NpgsqlParameter("subscription", subscription));
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false))
+        {
+            if (!await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return null;
+            }
+
+            var (state, generation, maxConcurrency) = OutboxSql.ReadLockedHealth(reader);
+            await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            return new DestinationSlot(state, generation, maxConcurrency, reader.GetInt32(0));
+        }
+    }
+
+    private static async Task<IReadOnlyList<OutboxDelivery>> ClaimDestinationAsync(
+        DbCommand command, string tenantId, Guid subscription, long generation, int max, TimeSpan lease, CancellationToken cancellationToken)
+    {
+        Prepare(command, DestinationClaimSql, tenantId);
+        command.Parameters.Add(new NpgsqlParameter("subscription", subscription));
+        command.Parameters.Add(new NpgsqlParameter("generation", NpgsqlDbType.Bigint) { Value = generation });
+        command.Parameters.Add(new NpgsqlParameter("max", max));
+        command.Parameters.Add(new NpgsqlParameter("lease", NpgsqlDbType.Interval) { Value = lease });
+        return await ReadClaimsAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<IReadOnlyList<DestinationHealth>> TakeProbesAsync(

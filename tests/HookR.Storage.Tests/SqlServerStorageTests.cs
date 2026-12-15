@@ -49,6 +49,29 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
             row.WindowStartedAt, row.WindowSuccesses, row.WindowFailures);
     }
 
+    protected override async Task<int> CountLeasedAsync(string tenantId, Guid subscriptionId)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        return await context.OutboxDeliveries.CountAsync(
+            d => d.TenantId == tenantId && d.SubscriptionId == subscriptionId && d.State == DeliveryState.Leased, Ct);
+    }
+
+    protected override async Task<IAsyncDisposable> HoldDestinationLockAsync(string tenantId, string destinationKey)
+    {
+        var context = new HookRDbContext(fixture.Options());
+        var transaction = await context.Database.BeginTransactionAsync(Ct);
+        await context.Database.ExecuteSqlRawAsync("SELECT 1 FROM destination_health WITH (UPDLOCK, ROWLOCK) WHERE tenant_id = {0} AND destination_key = {1}", [tenantId, destinationKey], Ct);
+        return new HeldLock(context, transaction);
+    }
+
+    protected override async Task SetMaxConcurrencyAsync(string tenantId, string destinationKey, int? maxConcurrency)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        var row = await context.DestinationHealth.SingleAsync(h => h.TenantId == tenantId && h.DestinationKey == destinationKey, Ct);
+        row.MaxConcurrency = maxConcurrency;
+        await context.SaveChangesAsync(Ct);
+    }
+
     protected override async Task ExpireCircuitWaitAsync(string tenantId, string destinationKey)
     {
         await using var context = new HookRDbContext(fixture.Options());

@@ -13,6 +13,9 @@ public abstract partial class StorageContractTests
 {
     private static readonly TimeSpan LongLease = TimeSpan.FromMinutes(5);
 
+    // A cap no test reaches, for tests that are not about the bulkhead.
+    private const int NoCap = 1000;
+
     /// <summary>An inbox store writing as <paramref name="tenantId"/>.</summary>
     protected abstract IInboxStore CreateInboxStoreFor(string tenantId);
 
@@ -65,9 +68,9 @@ public abstract partial class StorageContractTests
         var (tenant, inboxEventId) = await SeedAsync(1);
         var store = CreateOutboxStore(tenant);
 
-        var first = (await store.ClaimAsync(10, TimeSpan.FromMilliseconds(300), Ct)).ShouldHaveSingleItem();
+        var first = (await store.ClaimAsync(10, TimeSpan.FromMilliseconds(300), NoCap, Ct)).ShouldHaveSingleItem();
         await Task.Delay(TimeSpan.FromSeconds(1), Ct); // the lease ends on the database clock
-        var second = (await store.ClaimAsync(10, LongLease, Ct)).ShouldHaveSingleItem();
+        var second = (await store.ClaimAsync(10, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
 
         second.Id.ShouldBe(first.Id);
         second.ClaimToken.ShouldNotBe(first.ClaimToken);
@@ -88,7 +91,7 @@ public abstract partial class StorageContractTests
         var (tenant, inboxEventId) = await SeedAsync(1);
         var store = CreateOutboxStore(tenant);
 
-        var claim = (await store.ClaimAsync(1, TimeSpan.FromMilliseconds(300), Ct)).ShouldHaveSingleItem();
+        var claim = (await store.ClaimAsync(1, TimeSpan.FromMilliseconds(300), NoCap, Ct)).ShouldHaveSingleItem();
         await Task.Delay(TimeSpan.FromSeconds(1), Ct);
 
         (await store.CompleteAsync(claim.Id, claim.ClaimToken!.Value, Delivered, Ct)).ShouldBeFalse();
@@ -101,14 +104,14 @@ public abstract partial class StorageContractTests
         var (tenant, _) = await SeedAsync(3);
         var store = CreateOutboxStore(tenant);
 
-        var claimed = await store.ClaimAsync(2, LongLease, Ct);
+        var claimed = await store.ClaimAsync(2, LongLease, NoCap, Ct);
         claimed.Count.ShouldBe(2);
         claimed.ShouldAllBe(d => d.State == DeliveryState.Leased && d.AttemptCount == 1 && d.ClaimToken != null);
         claimed.Select(d => d.ClaimToken).Distinct().Count().ShouldBe(2);
         claimed.ShouldAllBe(d => d.LeaseExpiresAt > d.NextAttemptAt + TimeSpan.FromMinutes(4));
 
-        (await store.ClaimAsync(10, LongLease, Ct)).Count.ShouldBe(1, "only the unleased row is left");
-        (await store.ClaimAsync(10, LongLease, Ct)).ShouldBeEmpty();
+        (await store.ClaimAsync(10, LongLease, NoCap, Ct)).Count.ShouldBe(1, "only the unleased row is left");
+        (await store.ClaimAsync(10, LongLease, NoCap, Ct)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -116,7 +119,7 @@ public abstract partial class StorageContractTests
     {
         var (tenant, inboxEventId) = await SeedAsync(1);
         var store = CreateOutboxStore(tenant);
-        var claim = (await store.ClaimAsync(1, LongLease, Ct)).ShouldHaveSingleItem();
+        var claim = (await store.ClaimAsync(1, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
 
         (await store.CompleteAsync(claim.Id, claim.ClaimToken!.Value, new DeliveryOutcome(DeliveryState.Retrying, TimeSpan.FromHours(1), "http_503"), Ct))
             .ShouldBeTrue();
@@ -126,7 +129,7 @@ public abstract partial class StorageContractTests
         row.LastErrorCode.ShouldBe("http_503");
         row.ClaimToken.ShouldBeNull();
         row.NextAttemptAt.ShouldBeGreaterThan(claim.NextAttemptAt + TimeSpan.FromMinutes(59));
-        (await store.ClaimAsync(1, LongLease, Ct)).ShouldBeEmpty("the retry is not due for an hour");
+        (await store.ClaimAsync(1, LongLease, NoCap, Ct)).ShouldBeEmpty("the retry is not due for an hour");
     }
 
     [Fact]
@@ -134,12 +137,12 @@ public abstract partial class StorageContractTests
     {
         var (tenant, inboxEventId) = await SeedAsync(2);
         var store = CreateOutboxStore(tenant);
-        var claims = await store.ClaimAsync(2, LongLease, Ct);
+        var claims = await store.ClaimAsync(2, LongLease, NoCap, Ct);
 
         (await store.CompleteAsync(claims[0].Id, claims[0].ClaimToken!.Value, new DeliveryOutcome(DeliveryState.Retrying, TimeSpan.Zero, "timeout"), Ct)).ShouldBeTrue();
         (await store.CompleteAsync(claims[1].Id, claims[1].ClaimToken!.Value, new DeliveryOutcome(DeliveryState.DeadLettered, null, "http_410"), Ct)).ShouldBeTrue();
 
-        var reclaimed = (await store.ClaimAsync(10, LongLease, Ct)).ShouldHaveSingleItem();
+        var reclaimed = (await store.ClaimAsync(10, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
         reclaimed.Id.ShouldBe(claims[0].Id);
         reclaimed.AttemptCount.ShouldBe(2);
         (await ReadOutboxRowsAsync(tenant, inboxEventId)).Single(r => r.Id == claims[1].Id).State.ShouldBe(DeliveryState.DeadLettered);
@@ -150,7 +153,7 @@ public abstract partial class StorageContractTests
     {
         var (tenant, inboxEventId) = await SeedAsync(1);
         var store = CreateOutboxStore(tenant);
-        var claim = (await store.ClaimAsync(1, LongLease, Ct)).ShouldHaveSingleItem();
+        var claim = (await store.ClaimAsync(1, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
 
         (await store.CompleteAsync(claim.Id, Guid.NewGuid(), Delivered, Ct)).ShouldBeFalse();
         (await store.CompleteAsync(Guid.NewGuid(), claim.ClaimToken!.Value, Delivered, Ct)).ShouldBeFalse();
@@ -163,8 +166,9 @@ public abstract partial class StorageContractTests
     {
         var store = CreateOutboxStore(NewTenant());
 
-        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => store.ClaimAsync(0, LongLease, Ct));
-        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => store.ClaimAsync(1, TimeSpan.Zero, Ct));
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => store.ClaimAsync(0, LongLease, NoCap, Ct));
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => store.ClaimAsync(1, TimeSpan.Zero, NoCap, Ct));
+        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => store.ClaimAsync(1, LongLease, 0, Ct));
         await Should.ThrowAsync<ArgumentNullException>(() => store.CompleteAsync(Guid.NewGuid(), Guid.NewGuid(), null!, Ct));
         var error = await Should.ThrowAsync<InvalidDeliveryTransitionException>(
             () => store.CompleteAsync(Guid.NewGuid(), Guid.NewGuid(), new DeliveryOutcome(DeliveryState.Cancelled, null, null), Ct));

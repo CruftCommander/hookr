@@ -1,0 +1,159 @@
+using System.Collections.Concurrent;
+using HookR.Core.Delivery;
+using HookR.Core.Storage;
+using Shouldly;
+
+namespace HookR.Storage.Tests;
+
+/// <summary>The claim-time concurrency cap per destination (card M4-05), against both providers.</summary>
+public abstract partial class StorageContractTests
+{
+    /// <summary>A destination's leased rows, read past row-level security.</summary>
+    protected abstract Task<int> CountLeasedAsync(string tenantId, Guid subscriptionId);
+
+    /// <summary>Locks a destination's health row from another connection until the result is disposed.</summary>
+    protected abstract Task<IAsyncDisposable> HoldDestinationLockAsync(string tenantId, string destinationKey);
+
+    /// <summary>Sets a destination's own cap on its existing health row.</summary>
+    protected abstract Task SetMaxConcurrencyAsync(string tenantId, string destinationKey, int? maxConcurrency);
+
+    [Fact]
+    public async Task Three_dispatchers_against_a_cap_of_two_never_hold_more_than_two_leases_for_one_destination()
+    {
+        var tenant = NewTenant();
+        var (subscription, eventIds) = await SeedDestinationAsync(tenant, 100);
+        var sink = new SlowSink();
+        var options = new DispatcherOptions { BatchSize = 10, Lease = LongLease, AttemptTimeout = TimeSpan.FromSeconds(30), MaxConcurrencyPerDestination = 2 };
+        var dispatchers = Enumerable.Range(0, 3).Select(_ => new Dispatcher(CreateOutboxStore(tenant), sink, options, TimeProvider.System)).ToArray();
+        using var done = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        done.CancelAfter(TimeSpan.FromMinutes(2));
+
+        var samples = new List<int>();
+        var sampler = Task.Run(async () =>
+        {
+            while (sink.Delivered.Count < 100 && !done.IsCancellationRequested)
+            {
+                samples.Add(await CountLeasedAsync(tenant, subscription));
+                await Task.Delay(2, CancellationToken.None);
+            }
+        }, Ct);
+        var claimsPerDispatcher = await Task.WhenAll(dispatchers.Select(async dispatcher =>
+        {
+            var claims = 0;
+            while (sink.Delivered.Count < 100)
+            {
+                done.Token.ThrowIfCancellationRequested();
+                var pass = await dispatcher.RunOnceAsync(done.Token);
+                claims += pass.Claimed;
+                if (pass.Claimed == 0)
+                {
+                    await Task.Delay(5, done.Token);
+                }
+            }
+
+            return claims;
+        }));
+        await sampler;
+
+        sink.Delivered.Count.ShouldBe(100);
+        sink.MaxInFlight.ShouldBeLessThanOrEqualTo(2);
+        samples.Count.ShouldBeGreaterThan(10, "the leases were sampled throughout the run");
+        samples.Max().ShouldBeLessThanOrEqualTo(2);
+        claimsPerDispatcher.Sum().ShouldBe(100);
+        (await ReadRowsAsync(tenant, eventIds)).ShouldAllBe(r => r.State == DeliveryState.Delivered && r.AttemptCount == 1);
+    }
+
+    [Fact]
+    public async Task A_claim_takes_the_cap_minus_the_unexpired_leases()
+    {
+        var tenant = NewTenant();
+        var (subscription, _) = await SeedDestinationAsync(tenant, 3);
+        var store = CreateOutboxStore(tenant);
+
+        var first = await store.ClaimAsync(10, LongLease, 2, Ct);
+        first.Count.ShouldBe(2);
+        (await store.ClaimAsync(10, LongLease, 2, Ct)).ShouldBeEmpty("both slots hold unexpired leases");
+
+        (await store.CompleteAsync(first[0].Id, first[0].ClaimToken!.Value, Delivered, Ct)).ShouldBeTrue();
+        (await store.ClaimAsync(10, LongLease, 2, Ct)).ShouldHaveSingleItem().SubscriptionId.ShouldBe(subscription);
+        (await CountLeasedAsync(tenant, subscription)).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task An_expired_lease_frees_its_slot()
+    {
+        var tenant = NewTenant();
+        await SeedDestinationAsync(tenant, 2);
+        var store = CreateOutboxStore(tenant);
+
+        var first = (await store.ClaimAsync(10, TimeSpan.FromMilliseconds(300), 1, Ct)).ShouldHaveSingleItem();
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct); // the lease ends on the database clock
+
+        var next = (await store.ClaimAsync(10, LongLease, 1, Ct)).ShouldHaveSingleItem();
+        next.Id.ShouldBe(first.Id, "the expired row is due again and earliest");
+    }
+
+    [Fact]
+    public async Task A_destinations_own_cap_overrides_the_default()
+    {
+        var tenant = NewTenant();
+        await SeedDestinationAsync(tenant, 5);
+        await SeedDestinationAsync(tenant, 5);
+        var store = CreateOutboxStore(tenant);
+
+        // The first claim creates the earliest destination's health row; its own cap is then raised to 3.
+        var first = (await store.ClaimAsync(1, LongLease, 1, Ct)).ShouldHaveSingleItem();
+        (await store.CompleteAsync(first.Id, first.ClaimToken!.Value, Delivered, Ct)).ShouldBeTrue();
+        await SetMaxConcurrencyAsync(tenant, DestinationCircuit.KeyFor(first.SubscriptionId), 3);
+
+        var claims = await store.ClaimAsync(20, LongLease, 1, Ct);
+
+        claims.Count(c => c.SubscriptionId == first.SubscriptionId).ShouldBe(3);
+        claims.Count(c => c.SubscriptionId != first.SubscriptionId).ShouldBe(1, "the other destination keeps the default cap");
+    }
+
+    [Fact]
+    public async Task A_destination_another_claim_holds_is_skipped_without_waiting()
+    {
+        var tenant = NewTenant();
+        var (held, _) = await SeedDestinationAsync(tenant, 2);
+        var (free, _) = await SeedDestinationAsync(tenant, 2);
+        var store = CreateOutboxStore(tenant);
+        var first = (await store.ClaimAsync(10, LongLease, 1, Ct)).Select(c => c.SubscriptionId).Order().ToList();
+        first.ShouldBe([.. new[] { held, free }.Order()], "one row each, under a cap of one");
+
+        await using (await HoldDestinationLockAsync(tenant, DestinationCircuit.KeyFor(held)))
+        {
+            var started = TimeProvider.System.GetTimestamp();
+            var claims = await store.ClaimAsync(10, LongLease, 2, Ct);
+
+            claims.ShouldHaveSingleItem().SubscriptionId.ShouldBe(free, "the held destination is skipped, not waited on");
+            TimeProvider.System.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        }
+    }
+
+    /// <summary>Holds each attempt briefly and records the most attempts in flight at once.</summary>
+    private sealed class SlowSink : IDeliverySink
+    {
+        private int _inFlight;
+        private int _maxInFlight;
+
+        public ConcurrentDictionary<Guid, byte> Delivered { get; } = new();
+
+        public int MaxInFlight => _maxInFlight;
+
+        public async Task<DeliveryAttemptResult> DeliverAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
+        {
+            var now = Interlocked.Increment(ref _inFlight);
+            int seen;
+            while (now > (seen = _maxInFlight) && Interlocked.CompareExchange(ref _maxInFlight, now, seen) != seen)
+            {
+            }
+
+            await Task.Delay(10, CancellationToken.None);
+            Interlocked.Decrement(ref _inFlight);
+            Delivered.TryAdd(delivery.Id, 0);
+            return DeliveryAttemptResult.Success;
+        }
+    }
+}

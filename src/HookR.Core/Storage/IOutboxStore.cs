@@ -14,14 +14,20 @@ public interface IOutboxStore
     /// <see cref="DeliveryState.Leased"/> with an expired lease), skipping rows another dispatcher holds and rows whose
     /// destination circuit is not closed (card M4-04). A destination whose open circuit has waited out its open time, or
     /// whose half-open probe lease expired, gets exactly one probe row: the claim takes the probe with a conditional
-    /// update on the locked <c>destination_health</c> row, so concurrent dispatchers cannot both take it. Each claimed
-    /// row becomes <see cref="DeliveryState.Leased"/> with a lease of <paramref name="lease"/>, a new claim token, and
+    /// update on the locked <c>destination_health</c> row, so concurrent dispatchers cannot both take it. Every other
+    /// destination is claimed under its locked <c>destination_health</c> row, taking at most its concurrency cap minus
+    /// its unexpired leases (the bulkhead, card M4-05); a destination another dispatcher is claiming is skipped this
+    /// time. Each claimed row becomes <see cref="DeliveryState.Leased"/> with a lease of <paramref name="lease"/>, a new claim token, and
     /// its attempt count raised by one.
     /// </summary>
     /// <param name="maxCount">The most rows to claim.</param>
     /// <param name="lease">How long the claim holds; validated at startup to exceed the attempt timeout by 30 seconds.</param>
+    /// <param name="defaultMaxConcurrency">
+    /// The cap for a destination whose <c>destination_health.max_concurrency</c> is null: the most unexpired leases it
+    /// may have at once.
+    /// </param>
     /// <param name="cancellationToken">Cancels the claim.</param>
-    Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, CancellationToken cancellationToken);
+    Task<IReadOnlyList<OutboxDelivery>> ClaimAsync(int maxCount, TimeSpan lease, int defaultMaxConcurrency, CancellationToken cancellationToken);
 
     /// <summary>
     /// Records the outcome of one attempt, but only while <paramref name="claimToken"/> is still the row's token and its
