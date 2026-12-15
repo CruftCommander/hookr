@@ -111,7 +111,7 @@ public sealed class PostgresRowLevelSecurityTests(PostgresFixture fixture) : ICl
         await using var admin = await OpenAsync(fixture.AdminConnectionString);
         await using var command = new NpgsqlCommand("""
             SELECT relname || ':' || relrowsecurity || ':' || relforcerowsecurity
-            FROM pg_class WHERE relname IN ('inbox_events', 'outbox_deliveries', 'card_data_rejections', 'subject_keys') ORDER BY 1
+            FROM pg_class WHERE relname IN ('inbox_events', 'outbox_deliveries', 'card_data_rejections', 'subject_keys', 'destination_health') ORDER BY 1
             """, admin);
         await using var reader = await command.ExecuteReaderAsync(Ct);
         var rows = new List<string>();
@@ -120,7 +120,7 @@ public sealed class PostgresRowLevelSecurityTests(PostgresFixture fixture) : ICl
             rows.Add(reader.GetString(0));
         }
 
-        rows.ShouldBe(["card_data_rejections:true:true", "inbox_events:true:true", "outbox_deliveries:true:true", "subject_keys:true:true"]);
+        rows.ShouldBe(["card_data_rejections:true:true", "destination_health:true:true", "inbox_events:true:true", "outbox_deliveries:true:true", "subject_keys:true:true"]);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

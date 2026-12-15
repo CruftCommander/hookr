@@ -18,6 +18,10 @@ internal static class OutboxSql
             .Where(state => state != DeliveryState.Leased)
             .Select(state => $"'{state}'"));
 
+    /// <summary>The <c>destination_health</c> columns <see cref="ReadHealth"/> reads, in order.</summary>
+    public const string HealthColumns =
+        "circuit_state, open_until, generation, probe_lease_expires_at, window_started_at, window_successes, window_failures";
+
     private static readonly DeliveryState[] Outcomes = [DeliveryState.Delivered, DeliveryState.Retrying, DeliveryState.DeadLettered];
 
     public static void ValidateClaim(int maxCount, TimeSpan lease)
@@ -67,4 +71,32 @@ internal static class OutboxSql
         reader.GetValue(9) as Guid?,
         reader.GetFieldValue<DateTimeOffset>(10),
         reader.GetValue(11) as string);
+
+    /// <summary>
+    /// Reads a claimed row followed by its circuit generation (column 12), the shape every claim statement returns.
+    /// </summary>
+    public static OutboxDelivery ReadClaimedWithGeneration(DbDataReader reader) =>
+        ReadClaimed(reader) with { CircuitGeneration = reader.GetInt64(12) };
+
+    /// <summary>Checks a circuit report's arguments before any SQL runs.</summary>
+    public static void ValidateReport(CircuitReport report, CircuitOptions options, Random random)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(random);
+    }
+
+    /// <summary>Reads <see cref="HealthColumns"/> starting at <paramref name="first"/>.</summary>
+    public static DestinationHealth ReadHealth(DbDataReader reader, string destinationKey, int first) => new(
+        destinationKey,
+        Enum.Parse<CircuitState>(reader.GetString(first)),
+        NullableTime(reader, first + 1),
+        reader.GetInt64(first + 2),
+        NullableTime(reader, first + 3),
+        reader.GetFieldValue<DateTimeOffset>(first + 4),
+        reader.GetInt32(first + 5),
+        reader.GetInt32(first + 6));
+
+    private static DateTimeOffset? NullableTime(DbDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<DateTimeOffset>(ordinal);
 }

@@ -29,6 +29,9 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
     private static readonly string StateCheck =
         "[state] IN (" + string.Join(", ", Enum.GetNames<DeliveryState>().Select(name => $"'{name}'")) + ")";
 
+    private static readonly string CircuitStateCheck =
+        "[circuit_state] IN (" + string.Join(", ", Enum.GetNames<CircuitState>().Select(name => $"'{name}'")) + ")";
+
     internal DbSet<InboxEventRow> InboxEvents => Set<InboxEventRow>();
 
     internal DbSet<OutboxDeliveryRow> OutboxDeliveries => Set<OutboxDeliveryRow>();
@@ -36,6 +39,8 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
     internal DbSet<CardDataRejectionRow> CardDataRejections => Set<CardDataRejectionRow>();
 
     internal DbSet<SubjectKeyRow> SubjectKeys => Set<SubjectKeyRow>();
+
+    internal DbSet<DestinationHealthRow> DestinationHealth => Set<DestinationHealthRow>();
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -138,6 +143,26 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
             subject.HasIndex(k => new { k.TenantId, k.KeyHmac }).HasDatabaseName("ix_subject_keys_hmac");
             subject.HasIndex(k => k.InboxEventId).HasDatabaseName("ix_subject_keys_inbox_event_fk");
             subject.HasIndex(k => new { k.TenantId, k.CreatedAt }).IsClustered().HasDatabaseName("ix_subject_keys_created");
+        });
+
+        modelBuilder.Entity<DestinationHealthRow>(health =>
+        {
+            health.ToTable("destination_health", table => table.HasCheckConstraint("ck_destination_health_state", CircuitStateCheck));
+            health.HasKey(h => new { h.TenantId, h.DestinationKey }).HasName("pk_destination_health").IsClustered(false);
+            health.Property(h => h.TenantId).HasColumnName("tenant_id").HasMaxLength(64);
+            health.Property(h => h.DestinationKey).HasColumnName("destination_key").HasMaxLength(500);
+            health.Property(h => h.CircuitState).HasColumnName("circuit_state").HasConversion<string>().HasMaxLength(16).IsUnicode(false);
+            health.Property(h => h.OpenUntil).HasColumnName("open_until").HasPrecision(TimePrecision);
+            health.Property(h => h.Generation).HasColumnName("generation");
+            health.Property(h => h.ProbeLeaseExpiresAt).HasColumnName("probe_lease_expires_at").HasPrecision(TimePrecision);
+            health.Property(h => h.WindowStartedAt).HasColumnName("window_started_at").HasPrecision(TimePrecision);
+            health.Property(h => h.WindowSuccesses).HasColumnName("window_successes");
+            health.Property(h => h.WindowFailures).HasColumnName("window_failures");
+            health.Property(h => h.MaxConcurrency).HasColumnName("max_concurrency");
+
+            // A 64 plus 500 character key is past the 900-byte limit of a clustered key, so the key is nonclustered
+            // (1,700 bytes) and the table clusters on the tenant, like the others.
+            health.HasIndex(h => h.TenantId).IsClustered().HasDatabaseName("ix_destination_health_tenant");
         });
     }
 }

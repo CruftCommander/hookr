@@ -21,6 +21,9 @@ public sealed class DispatcherOptions
     /// <summary>The retry policy every delivery uses until subscriptions carry their own (M5).</summary>
     public RetryPolicy Retry { get; set; } = new();
 
+    /// <summary>When a destination's circuit opens and how it recovers (card M4-04).</summary>
+    public CircuitOptions Circuit { get; set; } = new();
+
     /// <summary>How long the dispatcher waits after a claim that found nothing.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
@@ -49,6 +52,7 @@ public sealed class DispatcherOptions
         }
 
         errors.AddRange(Retry.Validate($"{SectionName}:{nameof(Retry)}"));
+        errors.AddRange(Circuit.Validate($"{SectionName}:{nameof(Circuit)}"));
         return errors;
     }
 }

@@ -76,12 +76,21 @@ public sealed class Dispatcher
     private async Task<(bool Recorded, DeliveryState State)> AttemptAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
     {
         var policy = _options.Retry;
-        var outcome = RetrySchedule.IsPastMaxAge(policy, delivery.CreatedAt, _timeProvider.GetUtcNow())
+        var pastMaxAge = RetrySchedule.IsPastMaxAge(policy, delivery.CreatedAt, _timeProvider.GetUtcNow());
+        var outcome = pastMaxAge
             ? new DeliveryOutcome(DeliveryState.DeadLettered, null, MaxAgeErrorCode)
             : OutcomeOf(await AttemptOnceAsync(delivery, cancellationToken).ConfigureAwait(false), delivery.AttemptCount, policy);
 
         // Fenced: false means the lease was lost (expired, reclaimed, cancelled, or erased), and the result is dropped.
         var recorded = await _store.CompleteAsync(delivery.Id, delivery.ClaimToken!.Value, outcome, cancellationToken).ConfigureAwait(false);
+
+        // Only a recorded attempt counts toward the circuit; a max-age dead letter made no attempt.
+        if (recorded && !pastMaxAge)
+        {
+            var report = new CircuitReport(delivery.SubscriptionId, delivery.CircuitGeneration, outcome.State == DeliveryState.Delivered);
+            await _store.ReportOutcomeAsync(report, _options.Circuit, _random, cancellationToken).ConfigureAwait(false);
+        }
+
         return (recorded, outcome.State);
     }
 

@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Text.Json;
 using HookR.Core.Delivery;
 using HookR.Core.Storage;
 using Microsoft.Data.SqlClient;
@@ -12,7 +13,9 @@ namespace HookR.Storage.SqlServer;
 /// <see cref="IOutboxStore"/> on SQL Server, in raw SQL (card M4-02). A claim reads due rows with
 /// <c>UPDLOCK, READPAST</c>, so concurrent dispatchers skip rows another holds instead of waiting, and writes the
 /// lease and a new claim token from the database clock. Completion is fenced: it changes the row only while the
-/// caller's claim token is still the row's and its lease has not expired.
+/// caller's claim token is still the row's and its lease has not expired. Each destination's circuit breaker (card
+/// M4-04) lives in <c>destination_health</c>: the claim skips destinations whose circuit is not closed and takes at
+/// most one probe per recovering destination, and each recorded outcome updates the circuit under a row lock.
 /// </summary>
 public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> contextFactory, ITenantDatabaseResolver tenantResolver)
     : IOutboxStore
@@ -21,23 +24,123 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         "id, inbox_event_id, subscription_id, state, attempt_count, next_attempt_at, lease_expires_at, claim_token, " +
         "idempotency_key, replay_id, created_at, last_error_code";
 
+    // A claim that keeps losing its candidates to other dispatchers stops after this many rounds and returns what it has.
+    private const int MaxClaimRounds = 5;
+
+    // The state names come from the state machine's table (card M4-01), so the claim can only make moves it allows.
+    private static readonly string DueCondition = $"""
+        ((o.state IN ({OutboxSql.DueStates}) AND o.next_attempt_at <= @now)
+          OR (o.state = '{DeliveryState.Leased}' AND o.lease_expires_at <= @now))
+        """;
+
     // The lease is added in microseconds, the column's precision, so a sub-second lease is not truncated to zero.
-    private static readonly string ClaimSql = $"""
-        DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
-        WITH due AS (
-            SELECT TOP (@max) *
-            FROM outbox_deliveries WITH (UPDLOCK, READPAST, ROWLOCK)
-            WHERE tenant_id = @tenant
-              AND ((state IN ({OutboxSql.DueStates}) AND next_attempt_at <= @now)
-                OR (state = '{DeliveryState.Leased}' AND lease_expires_at <= @now))
-            ORDER BY next_attempt_at, id)
-        UPDATE due
+    // The rows come from @due, so the update locks only the rows it claims, found by id.
+    private static readonly string ClaimUpdate = $"""
+        UPDATE o
         SET state = '{DeliveryState.Leased}',
             lease_expires_at = DATEADD(microsecond, CAST(@lease_us % 1000000 AS int), DATEADD(second, CAST(@lease_us / 1000000 AS int), @now)),
             claim_token = NEWID(),
-            attempt_count = attempt_count + 1,
+            attempt_count = o.attempt_count + 1,
             updated_at = @now
-        OUTPUT {string.Join(", ", Columns.Split(", ").Select(column => "inserted." + column))};
+        OUTPUT {string.Join(", ", Columns.Split(", ").Select(column => "inserted." + column))}, due.generation
+        FROM @due due
+        INNER LOOP JOIN outbox_deliveries o WITH (READPAST, ROWLOCK) ON o.id = due.id
+        WHERE o.tenant_id = @tenant AND {DueCondition};
+        """;
+
+    // Two steps. First the candidates are read without update locks: an UPDLOCK scan would keep its locks on rows the
+    // circuit filter then rejects until the transaction ends, which would hide an open destination's rows from the
+    // dispatcher taking its probe. Then the update locks each candidate by id, skips any another dispatcher took in
+    // between, and checks again that it is due. Two dispatchers that read the same candidates collide, and the slower
+    // one claims none of them, so ClaimAsync runs another round while candidates were found but not all were claimed.
+    // Rows whose destination has no health row, or a closed one, carry that
+    // generation (0 when there is no row); a destination with an open or half-open circuit costs no claim here
+    // (card M4-04). The health row is read without READPAST, since skipping a locked one would make an open circuit look
+    // closed, and by a forced seek, so a claim waits only on a report for a destination it is about to claim.
+    private static readonly string ClaimSql = $"""
+        DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
+        DECLARE @due TABLE (id uniqueidentifier PRIMARY KEY, generation bigint NOT NULL);
+        INSERT INTO @due (id, generation)
+        SELECT TOP (@max) o.id, ISNULL(h.generation, 0)
+        FROM outbox_deliveries o WITH (READPAST)
+        OUTER APPLY (
+            SELECT hh.generation, hh.circuit_state
+            FROM destination_health hh WITH (FORCESEEK)
+            WHERE hh.tenant_id = o.tenant_id AND hh.destination_key = LOWER(CONVERT(nvarchar(36), o.subscription_id))) h
+        WHERE o.tenant_id = @tenant
+          AND {DueCondition}
+          AND (h.circuit_state IS NULL OR h.circuit_state = '{CircuitState.Closed}')
+        ORDER BY o.next_attempt_at, o.id;
+        {ClaimUpdate}
+        SELECT COUNT(*) FROM @due;
+        """;
+
+    // Circuits that may be waiting for a probe and have a due row. UPDLOCK with READPAST makes the probe a conditional
+    // update: a dispatcher that cannot lock the row does not see it, and one that locks it after another took the probe
+    // sees a half-open circuit with a live probe lease, which DestinationCircuit.CanTakeProbe rejects.
+    private static readonly string ProbeCandidatesSql = $"""
+        DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
+        SELECT h.destination_key, {string.Join(", ", OutboxSql.HealthColumns.Split(", ").Select(column => "h." + column))}, @now
+        FROM destination_health h WITH (UPDLOCK, READPAST, ROWLOCK)
+        WHERE h.tenant_id = @tenant
+          AND h.circuit_state <> '{CircuitState.Closed}'
+          AND EXISTS (SELECT 1 FROM outbox_deliveries o WITH (READPAST)
+                      WHERE o.tenant_id = h.tenant_id AND o.subscription_id = TRY_CONVERT(uniqueidentifier, h.destination_key)
+                        AND {DueCondition})
+        ORDER BY h.destination_key;
+        """;
+
+    private static readonly string ProbeClaimSql = $"""
+        DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
+        DECLARE @due TABLE (id uniqueidentifier PRIMARY KEY, generation bigint NOT NULL);
+        INSERT INTO @due (id, generation)
+        SELECT TOP (1) o.id, @generation
+        FROM outbox_deliveries o WITH (READPAST)
+        WHERE o.tenant_id = @tenant AND o.subscription_id = @subscription AND {DueCondition}
+        ORDER BY o.next_attempt_at, o.id;
+        {ClaimUpdate}
+        """;
+
+    private const string EnsureHealthSql = """
+        IF NOT EXISTS (SELECT 1 FROM destination_health WITH (UPDLOCK, HOLDLOCK) WHERE tenant_id = @tenant AND destination_key = @key)
+            INSERT INTO destination_health (tenant_id, destination_key, circuit_state, generation, window_started_at, window_successes, window_failures)
+            VALUES (@tenant, @key, 'Closed', 0, SYSDATETIMEOFFSET(), 0, 0);
+        """;
+
+    private static readonly string LockHealthSql = $"""
+        SELECT {OutboxSql.HealthColumns}, CAST(SYSDATETIMEOFFSET() AS datetimeoffset(6))
+        FROM destination_health WITH (UPDLOCK, ROWLOCK)
+        WHERE tenant_id = @tenant AND destination_key = @key;
+        """;
+
+    private const string WriteHealthSql = """
+        UPDATE destination_health
+        SET circuit_state = @state,
+            open_until = @open_until,
+            generation = @generation,
+            probe_lease_expires_at = @probe_lease,
+            window_started_at = @window_started,
+            window_successes = @successes,
+            window_failures = @failures
+        WHERE tenant_id = @tenant AND destination_key = @key;
+        """;
+
+    private static readonly string ReleasableSql = $"""
+        SELECT id FROM outbox_deliveries WITH (UPDLOCK, READPAST, ROWLOCK)
+        WHERE tenant_id = @tenant AND subscription_id = @subscription
+          AND state IN ({OutboxSql.DueStates}) AND next_attempt_at <= SYSDATETIMEOFFSET()
+        ORDER BY next_attempt_at, id;
+        """;
+
+    // SQL Server has no array parameters, so the ids and their delays travel as one JSON document.
+    private const string ReleaseSql = """
+        DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
+        UPDATE o
+        SET next_attempt_at = DATEADD(microsecond, CAST(d.us % 1000000 AS int), DATEADD(second, CAST(d.us / 1000000 AS int), @now)),
+            updated_at = @now
+        FROM outbox_deliveries o
+        JOIN OPENJSON(@released) WITH (id uniqueidentifier '$.id', us bigint '$.us') d ON o.id = d.id
+        WHERE o.tenant_id = @tenant;
         """;
 
     private static readonly string CompleteSql = $"""
@@ -65,18 +168,26 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         return await InTenantTransactionAsync(
             async (command, tenantId) =>
             {
-                command.CommandText = ClaimSql;
-                command.Parameters.Add(new SqlParameter("@tenant", SqlDbType.NVarChar, 64) { Value = tenantId });
-                command.Parameters.Add(new SqlParameter("@max", SqlDbType.Int) { Value = maxCount });
-                command.Parameters.Add(new SqlParameter("@lease_us", SqlDbType.BigInt) { Value = Microseconds(lease) });
-
                 var claimed = new List<OutboxDelivery>();
-                var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-                await using (reader.ConfigureAwait(false))
+                foreach (var probe in await TakeProbesAsync(command, tenantId, maxCount, lease, cancellationToken).ConfigureAwait(false))
                 {
-                    while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                    Prepare(command, ProbeClaimSql, tenantId);
+                    command.Parameters.Add(new SqlParameter("@subscription", SqlDbType.UniqueIdentifier) { Value = Guid.Parse(probe.DestinationKey) });
+                    command.Parameters.Add(new SqlParameter("@generation", SqlDbType.BigInt) { Value = probe.Generation });
+                    command.Parameters.Add(new SqlParameter("@lease_us", SqlDbType.BigInt) { Value = Microseconds(lease) });
+                    claimed.AddRange(await ReadClaimsAsync(command, cancellationToken).ConfigureAwait(false));
+                }
+
+                for (var round = 0; round < MaxClaimRounds && claimed.Count < maxCount; round++)
+                {
+                    Prepare(command, ClaimSql, tenantId);
+                    command.Parameters.Add(new SqlParameter("@max", SqlDbType.Int) { Value = maxCount - claimed.Count });
+                    command.Parameters.Add(new SqlParameter("@lease_us", SqlDbType.BigInt) { Value = Microseconds(lease) });
+                    var (claims, candidates) = await ReadClaimRoundAsync(command, cancellationToken).ConfigureAwait(false);
+                    claimed.AddRange(claims);
+                    if (claims.Count == candidates)
                     {
-                        claimed.Add(OutboxSql.ReadClaimed(reader));
+                        break; // every candidate claimed, or none left to find
                     }
                 }
 
@@ -93,7 +204,7 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         return await InTenantTransactionAsync(
             async (command, tenantId) =>
             {
-                command.CommandText = CompleteSql;
+                Prepare(command, CompleteSql, tenantId);
                 command.Parameters.Add(new SqlParameter("@state", SqlDbType.VarChar, 16) { Value = outcome.State.ToString() });
                 command.Parameters.Add(new SqlParameter("@retry_us", SqlDbType.BigInt)
                 {
@@ -101,11 +212,157 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
                 });
                 command.Parameters.Add(new SqlParameter("@error", SqlDbType.VarChar, 64) { Value = (object?)outcome.LastErrorCode ?? DBNull.Value });
                 command.Parameters.Add(new SqlParameter("@id", SqlDbType.UniqueIdentifier) { Value = deliveryId });
-                command.Parameters.Add(new SqlParameter("@tenant", SqlDbType.NVarChar, 64) { Value = tenantId });
                 command.Parameters.Add(new SqlParameter("@token", SqlDbType.UniqueIdentifier) { Value = claimToken });
                 return await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1;
             },
             cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public async Task<DestinationHealth> ReportOutcomeAsync(
+        CircuitReport report, CircuitOptions options, Random random, CancellationToken cancellationToken)
+    {
+        OutboxSql.ValidateReport(report, options, random);
+        var key = DestinationCircuit.KeyFor(report.SubscriptionId);
+
+        return await InTenantTransactionAsync(
+            async (command, tenantId) =>
+            {
+                Prepare(command, EnsureHealthSql, tenantId);
+                command.Parameters.Add(new SqlParameter("@key", SqlDbType.NVarChar, 500) { Value = key });
+                await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
+                command.CommandText = LockHealthSql;
+                DestinationHealth before;
+                DateTimeOffset now;
+                var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                await using (reader.ConfigureAwait(false))
+                {
+                    await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    before = OutboxSql.ReadHealth(reader, key, 0);
+                    now = reader.GetFieldValue<DateTimeOffset>(7);
+                }
+
+                var after = DestinationCircuit.ApplyOutcome(before, report.Generation, report.Succeeded, now, options);
+                if (after == before)
+                {
+                    return before;
+                }
+
+                await WriteHealthAsync(command, tenantId, after, cancellationToken).ConfigureAwait(false);
+                if (before.State == CircuitState.HalfOpen && after.State == CircuitState.Closed)
+                {
+                    await ReleaseAsync(command, tenantId, report.SubscriptionId, options, random, cancellationToken).ConfigureAwait(false);
+                }
+
+                return after;
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<DestinationHealth>> TakeProbesAsync(
+        DbCommand command, string tenantId, int maxCount, TimeSpan lease, CancellationToken cancellationToken)
+    {
+        Prepare(command, ProbeCandidatesSql, tenantId);
+        var candidates = new List<(DestinationHealth Health, DateTimeOffset Now)>();
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                candidates.Add((OutboxSql.ReadHealth(reader, reader.GetString(0), 1), reader.GetFieldValue<DateTimeOffset>(8)));
+            }
+        }
+
+        var taken = candidates
+            .Where(candidate => DestinationCircuit.CanTakeProbe(candidate.Health, candidate.Now))
+            .Take(maxCount)
+            .Select(candidate => DestinationCircuit.TakeProbe(candidate.Health, candidate.Now, lease))
+            .ToList();
+        foreach (var probe in taken)
+        {
+            await WriteHealthAsync(command, tenantId, probe, cancellationToken).ConfigureAwait(false);
+        }
+
+        return taken;
+    }
+
+    private static async Task WriteHealthAsync(DbCommand command, string tenantId, DestinationHealth health, CancellationToken cancellationToken)
+    {
+        Prepare(command, WriteHealthSql, tenantId);
+        command.Parameters.Add(new SqlParameter("@key", SqlDbType.NVarChar, 500) { Value = health.DestinationKey });
+        command.Parameters.Add(new SqlParameter("@state", SqlDbType.VarChar, 16) { Value = health.State.ToString() });
+        command.Parameters.Add(new SqlParameter("@open_until", SqlDbType.DateTimeOffset) { Scale = 6, Value = (object?)health.OpenUntil ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@generation", SqlDbType.BigInt) { Value = health.Generation });
+        command.Parameters.Add(new SqlParameter("@probe_lease", SqlDbType.DateTimeOffset) { Scale = 6, Value = (object?)health.ProbeLeaseExpiresAt ?? DBNull.Value });
+        command.Parameters.Add(new SqlParameter("@window_started", SqlDbType.DateTimeOffset) { Scale = 6, Value = health.WindowStartedAt });
+        command.Parameters.Add(new SqlParameter("@successes", SqlDbType.Int) { Value = health.WindowSuccesses });
+        command.Parameters.Add(new SqlParameter("@failures", SqlDbType.Int) { Value = health.WindowFailures });
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // Spreads the destination's due rows over the release jitter, so a recovered destination is not hit by all of
+    // them at once (card M4-04). Rows another dispatcher holds are skipped; they are already being attempted.
+    private static async Task ReleaseAsync(
+        DbCommand command, string tenantId, Guid subscriptionId, CircuitOptions options, Random random, CancellationToken cancellationToken)
+    {
+        Prepare(command, ReleasableSql, tenantId);
+        command.Parameters.Add(new SqlParameter("@subscription", SqlDbType.UniqueIdentifier) { Value = subscriptionId });
+        var ids = new List<Guid>();
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                ids.Add(reader.GetGuid(0));
+            }
+        }
+
+        var delays = DestinationCircuit.ReleaseDelays(ids.Count, options, random);
+        var released = JsonSerializer.Serialize(ids.Select((id, i) => new { id, us = Microseconds(delays[i]) }));
+        Prepare(command, ReleaseSql, tenantId);
+        command.Parameters.Add(new SqlParameter("@released", SqlDbType.NVarChar, -1) { Value = released });
+        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<(IReadOnlyList<OutboxDelivery> Claims, int Candidates)> ReadClaimRoundAsync(
+        DbCommand command, CancellationToken cancellationToken)
+    {
+        var claimed = new List<OutboxDelivery>();
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                claimed.Add(OutboxSql.ReadClaimedWithGeneration(reader));
+            }
+
+            await reader.NextResultAsync(cancellationToken).ConfigureAwait(false);
+            await reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+            return (claimed, reader.GetInt32(0));
+        }
+    }
+
+    private static async Task<IReadOnlyList<OutboxDelivery>> ReadClaimsAsync(DbCommand command, CancellationToken cancellationToken)
+    {
+        var claimed = new List<OutboxDelivery>();
+        var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        await using (reader.ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                claimed.Add(OutboxSql.ReadClaimedWithGeneration(reader));
+            }
+        }
+
+        return claimed;
+    }
+
+    private static void Prepare(DbCommand command, string sql, string tenantId)
+    {
+        command.CommandText = sql;
+        command.Parameters.Clear();
+        command.Parameters.Add(new SqlParameter("@tenant", SqlDbType.NVarChar, 64) { Value = tenantId });
     }
 
     private static long Microseconds(TimeSpan span) => span.Ticks / TimeSpan.TicksPerMicrosecond;

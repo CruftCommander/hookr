@@ -1,3 +1,4 @@
+using HookR.Core.Delivery;
 using HookR.Core.Storage;
 using HookR.Storage.SqlServer;
 using Microsoft.EntityFrameworkCore;
@@ -37,6 +38,24 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         return [.. rows.Select(r => new OutboxDelivery(
             r.Id, r.InboxEventId, r.SubscriptionId, r.State, r.AttemptCount, r.NextAttemptAt, r.LeaseExpiresAt,
             r.ClaimToken, r.IdempotencyKey, r.ReplayId, r.CreatedAt, r.LastErrorCode))];
+    }
+
+    protected override async Task<DestinationHealth?> ReadDestinationHealthAsync(string tenantId, string destinationKey)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        var row = await context.DestinationHealth.SingleOrDefaultAsync(h => h.TenantId == tenantId && h.DestinationKey == destinationKey, Ct);
+        return row is null ? null : new DestinationHealth(
+            row.DestinationKey, row.CircuitState, row.OpenUntil, row.Generation, row.ProbeLeaseExpiresAt,
+            row.WindowStartedAt, row.WindowSuccesses, row.WindowFailures);
+    }
+
+    protected override async Task ExpireCircuitWaitAsync(string tenantId, string destinationKey)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        var row = await context.DestinationHealth.SingleAsync(h => h.TenantId == tenantId && h.DestinationKey == destinationKey, Ct);
+        row.OpenUntil = row.OpenUntil?.AddHours(-1);
+        row.ProbeLeaseExpiresAt = row.ProbeLeaseExpiresAt?.AddHours(-1);
+        await context.SaveChangesAsync(Ct);
     }
 
     protected override IInboxStore CreateInboxStoreFor(string tenantId) =>
@@ -144,12 +163,12 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_SecondaryDedupKey", "_SubjectKeys"]);
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT TABLE_NAME AS [Value] FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo' ORDER BY 1")
             .ToListAsync(Ct);
-        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "inbox_events", "outbox_deliveries", "subject_keys"]);
+        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "destination_health", "inbox_events", "outbox_deliveries", "subject_keys"]);
     }
 
     [Fact]
