@@ -302,6 +302,11 @@ namespace HookR.Storage.SqlServer.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasColumnName("replay_id");
 
+                    b.Property<DateTimeOffset?>("RequeuedAt")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("requeued_at");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(16)

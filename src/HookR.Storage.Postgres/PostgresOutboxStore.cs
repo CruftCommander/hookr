@@ -38,7 +38,7 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
             updated_at = now()
         FROM due
         WHERE o.id = due.id
-        RETURNING {string.Join(", ", Columns.Split(", ").Select(column => "o." + column))}, due.generation
+        RETURNING {string.Join(", ", Columns.Split(", ").Select(column => "o." + column))}, due.generation, o.requeued_at
         """;
 
     // Destinations with due rows and no open or half-open circuit, earliest due first. Read without locks: each is then

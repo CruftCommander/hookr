@@ -32,6 +32,8 @@ internal sealed class OutboxDeliveryRow
 
     public DateTimeOffset CreatedAt { get; set; }
 
+    public DateTimeOffset? RequeuedAt { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; }
 
     public string? LastErrorCode { get; set; }

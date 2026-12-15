@@ -36,7 +36,7 @@ public sealed class SqlServerDeliveryRecoveryStore(IDbContextFactory<HookRDbCont
     // state, so a row that left DeadLettered since the dry run is not touched.
     private const string RequeueSql = """
         UPDATE r
-        SET state = 'Pending', attempt_count = 0, next_attempt_at = SYSDATETIMEOFFSET(), updated_at = SYSDATETIMEOFFSET()
+        SET state = 'Pending', attempt_count = 0, next_attempt_at = SYSDATETIMEOFFSET(), requeued_at = SYSDATETIMEOFFSET(), updated_at = SYSDATETIMEOFFSET()
         FROM outbox_deliveries AS r
         WHERE r.tenant_id = @tenant AND r.state = 'DeadLettered' AND r.id IN (SELECT o.id
         """ + "\n" + DeadLetterMatch + ")";

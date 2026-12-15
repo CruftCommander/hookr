@@ -80,10 +80,11 @@ internal static class OutboxSql
         reader.GetValue(11) as string);
 
     /// <summary>
-    /// Reads a claimed row followed by its circuit generation (column 12), the shape every claim statement returns.
+    /// Reads a claimed row followed by its circuit generation (column 12) and its requeue time (column 13), the shape
+    /// every claim statement returns.
     /// </summary>
     public static OutboxDelivery ReadClaimedWithGeneration(DbDataReader reader) =>
-        ReadClaimed(reader) with { CircuitGeneration = reader.GetInt64(12) };
+        ReadClaimed(reader) with { CircuitGeneration = reader.GetInt64(12), RequeuedAt = NullableTime(reader, 13) };
 
     /// <summary>Checks a circuit report's arguments before any SQL runs.</summary>
     public static void ValidateReport(CircuitReport report, CircuitOptions options, Random random)

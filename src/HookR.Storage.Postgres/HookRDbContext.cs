@@ -81,6 +81,7 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
             outbox.Property(d => d.IdempotencyKey).HasColumnName("idempotency_key").HasMaxLength(200);
             outbox.Property(d => d.ReplayId).HasColumnName("replay_id");
             outbox.Property(d => d.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("now()");
+            outbox.Property(d => d.RequeuedAt).HasColumnName("requeued_at");
             outbox.Property(d => d.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("now()");
             outbox.Property(d => d.LastErrorCode).HasColumnName("last_error_code").HasMaxLength(64).IsUnicode(false);
 

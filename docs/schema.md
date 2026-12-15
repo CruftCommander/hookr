@@ -58,7 +58,8 @@ One row per event per matching subscription, plus one row per event per replay. 
 | `claim_token` | `uuid` | `uniqueidentifier` | Yes | Fencing token of the current claim; completion must present it. Cancellation replaces it so a running attempt cannot complete |
 | `idempotency_key` | `varchar(200)` | `nvarchar(200)` | No | Sent with every attempt: the event id at ingest and in a redeliver-mode replay, a derived key in a rebuild-mode replay |
 | `replay_id` | `uuid` | `uniqueidentifier` | Yes | The replay that created the row; null at ingest |
-| `created_at` | `timestamptz` | `datetimeoffset(6)` | No | When the row was written (database clock); the retry policy's maximum age counts from here |
+| `created_at` | `timestamptz` | `datetimeoffset(6)` | No | When the row was written (database clock); the retry policy's maximum age counts from here until the row is requeued |
+| `requeued_at` | `timestamptz` | `datetimeoffset(6)` | Yes | When the row was last requeued from dead letters (database clock); null if never. When set, the maximum age counts from here |
 | `updated_at` | `timestamptz` | `datetimeoffset(6)` | No | Last state change (database clock); for the live board and support |
 | `last_error_code` | `varchar(64)` | `varchar(64)` | Yes | Short code of the last failure, such as `http_503` or `timeout`; never a response body |
 
@@ -79,8 +80,8 @@ How the columns serve the request flow, the state machine, and fencing:
 - **Claim** (step 5): rows `Pending` or `Retrying` with `next_attempt_at <= now()`, or `Leased` with `lease_expires_at <= now()`, skipping locked rows. Each claimed row becomes `Leased`, with `lease_expires_at = now() + lease`, a new `claim_token`, and `attempt_count + 1`.
 - **Fencing**: completion updates `WHERE id = @id AND state = 'Leased' AND claim_token = @token AND lease_expires_at > now()`. An update of zero rows means the lease was lost or expired, and the dispatcher discards its result.
 - **Retry timing** (step 6): `next_attempt_at = now() + delay`, where the delay is the backoff or `Retry-After`. Jitter on rows released when a circuit closes also lands here.
-- **Maximum age**: a row whose `created_at` is older than its subscription's maximum age dead-letters at its next check.
-- **Dead letter and requeue** (step 7): `DeadLettered` rows return to `Pending` with `attempt_count = 0`, keeping `idempotency_key`.
+- **Maximum age**: a row whose `requeued_at`, or `created_at` if it was never requeued, is older than its subscription's maximum age dead-letters at its next check.
+- **Dead letter and requeue** (step 7): `DeadLettered` rows return to `Pending`, due now, with `attempt_count = 0` and `requeued_at` set, keeping `idempotency_key`. The new `requeued_at` gives the row a fresh maximum age, so a row dead-lettered by an outage can be rescued.
 - **Replay**: a new row with `replay_id` set and the same or a derived `idempotency_key`.
 
 ## `card_data_rejections`

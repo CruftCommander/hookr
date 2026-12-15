@@ -137,10 +137,24 @@ public abstract partial class StorageContractTests
         }
 
         (await CreateRecoveryStore(tenant).CountDeadLettersAsync(new DeadLetterFilter(), Ct)).ShouldBe(0);
-        var claimed = (await CreateOutboxStore(tenant).ClaimAsync(10, LongLease, NoCap, Ct)).Select(d => d.Id).ToList();
+        var claims = await CreateOutboxStore(tenant).ClaimAsync(10, LongLease, NoCap, Ct);
+        var claimed = claims.Select(d => d.Id).ToList();
         claimed.Count.ShouldBe(3, "the two requeued rows and the one that was already pending");
         claimed.ShouldBeSubsetOf(after.Where(r => r.State == DeliveryState.Pending).Select(r => r.Id));
         deadLetters.ShouldBeSubsetOf(claimed, "requeued rows are due now");
+        foreach (var claim in claims)
+        {
+            if (deadLetters.Contains(claim.Id))
+            {
+                claim.RequeuedAt.ShouldNotBeNull("a requeue restarts the maximum age");
+                claim.RequeuedAt.Value.ShouldBeGreaterThan(claim.CreatedAt);
+                claim.AgeFrom.ShouldBe(claim.RequeuedAt.Value);
+            }
+            else
+            {
+                claim.RequeuedAt.ShouldBeNull();
+            }
+        }
     }
 
     [Fact]

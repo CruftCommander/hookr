@@ -198,7 +198,7 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth"]);
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth", "_RequeuedAt"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT TABLE_NAME AS [Value] FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo' ORDER BY 1")

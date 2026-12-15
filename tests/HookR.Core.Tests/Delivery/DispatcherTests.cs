@@ -195,6 +195,21 @@ public sealed class DispatcherTests
     }
 
     [Fact]
+    public async Task A_requeued_row_counts_its_maximum_age_from_the_requeue_not_its_creation()
+    {
+        var fresh = Claimed(createdAt: Now.AddDays(-3)) with { RequeuedAt = Now - Options.Retry.MaxAge + TimeSpan.FromSeconds(1) };
+        var stale = Claimed(createdAt: Now.AddDays(-3)) with { RequeuedAt = Now - Options.Retry.MaxAge - TimeSpan.FromSeconds(1) };
+        var store = new FakeStore(fresh, stale);
+
+        await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock).RunOnceAsync(Ct);
+
+        store.Completed.Single(c => c.Id == fresh.Id).Outcome.State.ShouldBe(DeliveryState.Retrying);
+        store.Completed.Single(c => c.Id == stale.Id).Outcome.LastErrorCode.ShouldBe(Dispatcher.MaxAgeErrorCode);
+        fresh.AgeFrom.ShouldBe(fresh.RequeuedAt!.Value);
+        Claimed(createdAt: Now.AddDays(-1)).AgeFrom.ShouldBe(Now.AddDays(-1), "a row never requeued ages from its creation");
+    }
+
+    [Fact]
     public void The_constructor_rejects_missing_dependencies_and_invalid_options()
     {
         var store = new FakeStore();

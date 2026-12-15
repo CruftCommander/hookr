@@ -40,7 +40,7 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
             claim_token = NEWID(),
             attempt_count = o.attempt_count + 1,
             updated_at = @now
-        OUTPUT {string.Join(", ", Columns.Split(", ").Select(column => "inserted." + column))}, due.generation
+        OUTPUT {string.Join(", ", Columns.Split(", ").Select(column => "inserted." + column))}, due.generation, inserted.requeued_at
         FROM @due due
         INNER LOOP JOIN outbox_deliveries o WITH (READPAST, ROWLOCK) ON o.id = due.id
         WHERE o.tenant_id = @tenant AND {DueCondition};

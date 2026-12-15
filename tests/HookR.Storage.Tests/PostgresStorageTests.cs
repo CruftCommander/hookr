@@ -175,7 +175,7 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants", "_RowLevelSecurity", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth"]);
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants", "_RowLevelSecurity", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth", "_RequeuedAt"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")

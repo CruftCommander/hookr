@@ -280,6 +280,10 @@ namespace HookR.Storage.Postgres.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("replay_id");
 
+                    b.Property<DateTimeOffset?>("RequeuedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requeued_at");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasMaxLength(16)

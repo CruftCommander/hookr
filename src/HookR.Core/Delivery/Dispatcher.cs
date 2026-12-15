@@ -76,7 +76,7 @@ public sealed class Dispatcher
     private async Task<(bool Recorded, DeliveryState State)> AttemptAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
     {
         var policy = _options.Retry;
-        var pastMaxAge = RetrySchedule.IsPastMaxAge(policy, delivery.CreatedAt, _timeProvider.GetUtcNow());
+        var pastMaxAge = RetrySchedule.IsPastMaxAge(policy, delivery.AgeFrom, _timeProvider.GetUtcNow());
         var outcome = pastMaxAge
             ? new DeliveryOutcome(DeliveryState.DeadLettered, null, MaxAgeErrorCode)
             : OutcomeOf(await AttemptOnceAsync(delivery, cancellationToken).ConfigureAwait(false), delivery.AttemptCount, policy);

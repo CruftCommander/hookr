@@ -36,7 +36,7 @@ public sealed class PostgresDeliveryRecoveryStore(IDbContextFactory<HookRDbConte
     // state, so a row that left DeadLettered since the dry run is not touched.
     private const string RequeueSql = """
         UPDATE outbox_deliveries AS r
-        SET state = 'Pending', attempt_count = 0, next_attempt_at = now(), updated_at = now()
+        SET state = 'Pending', attempt_count = 0, next_attempt_at = now(), requeued_at = now(), updated_at = now()
         WHERE r.tenant_id = @tenant AND r.state = 'DeadLettered' AND r.id IN (SELECT o.id
         """ + "\n" + DeadLetterMatch + ")";
 
