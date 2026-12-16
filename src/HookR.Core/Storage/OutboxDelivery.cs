@@ -16,7 +16,7 @@ namespace HookR.Core.Storage;
 /// <param name="ClaimToken">The current claim's fencing token; null unless leased. Completing a delivery must present it.</param>
 /// <param name="IdempotencyKey">Sent with every attempt. A redeliver-mode replay reuses it; a rebuild-mode replay derives a new one.</param>
 /// <param name="ReplayId">The replay that created this row; null for a delivery made at ingest.</param>
-/// <param name="CreatedAt">When the row was written, on the database clock; the subscription's maximum age counts from here.</param>
+/// <param name="CreatedAt">When the row was written, on the database clock; the subscription's maximum age counts from here until the row is requeued.</param>
 /// <param name="LastErrorCode">A short code for the last failure, such as <c>http_503</c> or <c>timeout</c>; never a response body.</param>
 public sealed record OutboxDelivery(
     Guid Id,
@@ -38,4 +38,13 @@ public sealed record OutboxDelivery(
     /// current generation.
     /// </summary>
     public long CircuitGeneration { get; init; }
+
+    /// <summary>
+    /// When the row was last requeued from dead letters (card M4-06), on the database clock; null if never. A requeue
+    /// restarts the maximum age, so it counts from here when set.
+    /// </summary>
+    public DateTimeOffset? RequeuedAt { get; init; }
+
+    /// <summary>Where the subscription's maximum age counts from: the last requeue, or else the row's creation.</summary>
+    public DateTimeOffset AgeFrom => RequeuedAt ?? CreatedAt;
 }

@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddHookRIngest(builder.Configuration);
+builder.Services.AddHookRAdmin(); // TODO(M5): the admin routes deny everyone until OIDC bearer auth lands
 
 // Storage. The connection string is read when the first context is created, so a test host can supply it; it must
 // name the hookr_app role (ADR 0004). Supply it from the environment (ConnectionStrings__HookR), never a committed file.
@@ -17,10 +18,14 @@ builder.Services.AddSingleton<ITenantDatabaseResolver>(services => new SingleTen
     new TenantDatabase(services.GetRequiredService<IConfiguration>()["HookR:TenantId"] ?? "default", "HookR")));
 builder.Services.AddSingleton<IInboxStore, PostgresInboxStore>();
 builder.Services.AddSingleton<ICardDataRejectionStore, PostgresCardDataRejectionStore>();
+builder.Services.AddSingleton<IDeliveryRecoveryStore, PostgresDeliveryRecoveryStore>();
 
 var app = builder.Build();
 app.UseExceptionHandler(); // unhandled errors become Problem Details, with no exception detail
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapWebhooks();
+app.MapHookRAdmin();
 await app.RunAsync().ConfigureAwait(false);
 
 /// <summary>The entry point, public so integration tests can host it with <c>WebApplicationFactory</c>.</summary>
