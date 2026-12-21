@@ -109,7 +109,7 @@ public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task No_request_body_or_signature_value_reaches_the_logs()
     {
-        var marker = $"body-marker-{Guid.NewGuid():N}";
+        var marker = $"body-marker-{UniqueToken.New()}";
         var githubBody = $$"""{"note":"{{marker}}"}""";
         var githubSignature = Signing.GitHub(fixture.GitHub.Secret, githubBody);
         var slackBody = $$"""{"type":"url_verification","challenge":"{{marker}}"}""";
@@ -159,7 +159,7 @@ public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<I
     public async Task A_GitHub_delivery_without_a_usable_id_is_keyed_by_its_body_hash(string? delivery)
     {
         delivery = delivery == "long" ? new string('d', 201) : delivery;
-        var body = $$"""{"n":"{{Guid.NewGuid():N}}"}""";
+        var body = $$"""{"n":"{{UniqueToken.New()}}"}""";
         using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/github")
         {
             Content = new StringContent(body, Encoding.UTF8, "application/json"),
@@ -180,7 +180,7 @@ public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task A_media_type_longer_than_its_column_is_stored_as_octet_stream()
     {
-        var body = $$"""{"n":"{{Guid.NewGuid():N}}"}""";
+        var body = $$"""{"n":"{{UniqueToken.New()}}"}""";
         using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/github") { Content = new StringContent(body, Encoding.UTF8) };
         request.Content.Headers.TryAddWithoutValidation("Content-Type", "application/" + new string('x', 100));
         request.Headers.Add("X-Hub-Signature-256", Signing.GitHub(fixture.GitHub.Secret, body));
@@ -207,7 +207,7 @@ public sealed class IngestEndpointTests(IngestFixture fixture) : IClassFixture<I
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static string NewBody() => $$"""{"n":"{{Guid.NewGuid():N}}"}""";
+    private static string NewBody() => $$"""{"n":"{{UniqueToken.New()}}"}""";
 
     private static long Unix => IngestFixture.Now.ToUnixTimeSeconds();
 

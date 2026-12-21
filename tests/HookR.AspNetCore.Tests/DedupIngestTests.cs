@@ -14,7 +14,7 @@ public sealed class DedupIngestTests(IngestFixture fixture) : IClassFixture<Inge
     [Fact]
     public async Task The_same_signed_body_posted_twice_stores_one_row_and_returns_202_both_times()
     {
-        var body = StripeEvent("evt_" + Guid.NewGuid().ToString("N"));
+        var body = StripeEvent("evt_" + UniqueToken.New());
 
         using var first = await PostStripeAsync(body);
         using var second = await PostStripeAsync(body);
@@ -29,7 +29,7 @@ public sealed class DedupIngestTests(IngestFixture fixture) : IClassFixture<Inge
     [Fact]
     public async Task A_signed_GitHub_body_resent_with_a_new_X_GitHub_Delivery_header_is_a_no_op()
     {
-        var body = $$"""{"action":"opened","n":"{{Guid.NewGuid():N}}"}""";
+        var body = $$"""{"action":"opened","n":"{{UniqueToken.New()}}"}""";
         var signature = Signing.GitHub(fixture.GitHub.Secret, body);
 
         using var original = await PostAsync("/hooks/github", body, ("X-Hub-Signature-256", signature), ("X-GitHub-Delivery", Guid.NewGuid().ToString()));
@@ -43,7 +43,7 @@ public sealed class DedupIngestTests(IngestFixture fixture) : IClassFixture<Inge
     [Fact]
     public async Task A_GitHub_row_keeps_its_delivery_id_and_its_body_hash_as_keys()
     {
-        var body = $$"""{"n":"{{Guid.NewGuid():N}}"}""";
+        var body = $$"""{"n":"{{UniqueToken.New()}}"}""";
         var delivery = Guid.NewGuid().ToString();
 
         using var response = await PostAsync("/hooks/github", body, ("X-Hub-Signature-256", Signing.GitHub(fixture.GitHub.Secret, body)), ("X-GitHub-Delivery", delivery));
@@ -55,8 +55,8 @@ public sealed class DedupIngestTests(IngestFixture fixture) : IClassFixture<Inge
     [Fact]
     public async Task Two_distinct_Stripe_events_with_different_ids_both_store()
     {
-        var first = StripeEvent("evt_" + Guid.NewGuid().ToString("N"));
-        var second = StripeEvent("evt_" + Guid.NewGuid().ToString("N"));
+        var first = StripeEvent("evt_" + UniqueToken.New());
+        var second = StripeEvent("evt_" + UniqueToken.New());
 
         using var a = await PostStripeAsync(first);
         using var b = await PostStripeAsync(second);
