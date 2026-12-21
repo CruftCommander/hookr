@@ -100,6 +100,28 @@ public static class Signing
         "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(body)));
 }
 
+/// <summary>
+/// Unique values for webhook bodies that ingest must store. Ingest refuses any body with a card number in it (plan,
+/// Compliance), and a random hex GUID holds a run of 13 to 19 digits that starts with a card prefix and passes the Luhn
+/// check about once in every 1,500 draws, so a GUID in a body made a test fail at random. A token carries the same 128
+/// random bits as the letters a to p: just as unique, and with no digit the card check could match.
+/// </summary>
+public static class UniqueToken
+{
+    public const int Length = 32;
+
+    public static string New() => string.Create(Length, Guid.NewGuid(), static (letters, guid) =>
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        guid.TryWriteBytes(bytes);
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            letters[2 * i] = (char)('a' + (bytes[i] >> 4));
+            letters[(2 * i) + 1] = (char)('a' + (bytes[i] & 0xF));
+        }
+    });
+}
+
 /// <summary>Passes every event to PostgreSQL and keeps a copy, so a test can read the envelope the host built.</summary>
 public sealed class CapturingInboxStore(PostgresInboxStore inner) : IInboxStore
 {

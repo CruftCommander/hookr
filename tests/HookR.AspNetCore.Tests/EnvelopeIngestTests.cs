@@ -71,7 +71,7 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task A_body_holding_a_published_test_card_number_stores_no_payload_writes_a_rejection_and_returns_202()
     {
-        var eventId = "evt_" + Guid.NewGuid().ToString("N");
+        var eventId = "evt_" + UniqueToken.New();
         var body = Encoding.UTF8.GetBytes($$$$"""{"id":"{{{{eventId}}}}","type":"charge.succeeded","data":{"object":{"note":"card 4242 4242 4242 4242"}}}""");
         using var counter = new CounterListener("hookr.card_data_rejections");
 
@@ -87,7 +87,7 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task A_rejected_body_with_no_provider_id_records_a_null_event_id_and_its_body_hash_key()
     {
-        var body = Encoding.UTF8.GetBytes("{\"type\":\"charge.succeeded\",\"note\":\"4242424242424242 " + Guid.NewGuid().ToString("N") + "\"}");
+        var body = Encoding.UTF8.GetBytes("{\"type\":\"charge.succeeded\",\"note\":\"4242424242424242 " + UniqueToken.New() + "\"}");
         var hashKey = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(body));
 
         using var response = await PostStripeAsync(body);
@@ -99,7 +99,7 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task A_card_number_in_an_excluded_field_is_stored()
     {
-        var body = Encoding.UTF8.GetBytes($$$$"""{"id":"evt_{{{{Guid.NewGuid():N}}}}","type":"charge.succeeded","data":{"object":{"reference":"4242424242424242"}}}""");
+        var body = Encoding.UTF8.GetBytes($$$$"""{"id":"evt_{{{{UniqueToken.New()}}}}","type":"charge.succeeded","data":{"object":{"reference":"4242424242424242"}}}""");
 
         using var response = await PostStripeAsync(body);
 
@@ -110,8 +110,8 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task The_erasure_index_holds_an_HMAC_of_the_subject_key_and_never_the_plain_value()
     {
-        var email = $"subject-{Guid.NewGuid():N}@example.test";
-        var body = Encoding.UTF8.GetBytes($$$$"""{"id":"evt_{{{{Guid.NewGuid():N}}}}","type":"invoice.paid","data":{"object":{"customer_email":"{{{{email}}}}","updated":1765627200}}}""");
+        var email = $"subject-{UniqueToken.New()}@example.test";
+        var body = Encoding.UTF8.GetBytes($$$$"""{"id":"evt_{{{{UniqueToken.New()}}}}","type":"invoice.paid","data":{"object":{"customer_email":"{{{{email}}}}","updated":1765627200}}}""");
 
         using var response = await PostStripeAsync(body);
 
@@ -127,7 +127,7 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
     [Fact]
     public async Task A_GitHub_event_is_typed_by_its_event_header_and_action()
     {
-        var body = $$"""{"action":"opened","n":"{{Guid.NewGuid():N}}"}""";
+        var body = $$"""{"action":"opened","n":"{{UniqueToken.New()}}"}""";
         using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/github") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         request.Headers.Add("X-Hub-Signature-256", Signing.GitHub(fixture.GitHub.Secret, body));
         request.Headers.Add("X-GitHub-Delivery", Guid.NewGuid().ToString());
@@ -150,7 +150,7 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
         };
         ActivitySource.AddActivityListener(listener);
-        var body = Encoding.UTF8.GetBytes($$"""{"id":"evt_{{Guid.NewGuid():N}}","type":"invoice.paid"}""");
+        var body = Encoding.UTF8.GetBytes($$"""{"id":"evt_{{UniqueToken.New()}}","type":"invoice.paid"}""");
 
         using var response = await PostStripeAsync(body);
 
