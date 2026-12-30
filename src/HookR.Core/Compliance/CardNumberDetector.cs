@@ -7,33 +7,47 @@ namespace HookR.Core.Compliance;
 /// <summary>
 /// Finds a payment card number in a webhook body, so HookR can refuse to store it (plan, Compliance). It walks every
 /// JSON string and number value and looks for 13 to 19 digits, with single spaces or dashes between digit groups, that
-/// pass the Luhn check and start with a published card-network prefix. Long numeric ids fail one of those tests.
+/// pass the Luhn check, start with a published card-network prefix, and have a length that network issues. Digits inside
+/// a hash or a GUID, and the fraction and exponent of a JSON number, are ignored (ADR 0007).
 /// </summary>
 /// <remarks>
 /// The detector holds no state, logs nothing, and never returns the digits it matched. Prefixes cover every network
-/// with a published test number (Jeff's ruling, December 13, 2026); sources are in tests/fixtures/card-numbers/README.md.
+/// with a published test number (Jeff's ruling, December 13, 2026). The sources of the prefixes and lengths are in
+/// tests/fixtures/card-numbers/README.md.
 /// </remarks>
 public static class CardNumberDetector
 {
     private const int MinDigits = 13;
     private const int MaxDigits = 19;
 
-    // (lowest prefix, highest prefix), compared on the first N digits where N is the prefix width.
-    private static readonly (int Low, int High)[] Prefixes =
+    // A hash or an object id: at least this many hex digits, this many of them letters. Three letters, because the
+    // track 2 data on a card's chip is a card number, the letter D, more digits, and sometimes a closing F.
+    private const int MinHexTokenLength = 24;
+    private const int MinHexTokenLetters = 3;
+
+    // A GUID in its hyphenated form, 8-4-4-4-12.
+    private const int GuidLength = 36;
+
+    private static readonly int[] From14To19 = [14, 15, 16, 17, 18, 19];
+    private static readonly int[] From16To19 = [16, 17, 18, 19];
+
+    // (lowest prefix, highest prefix, lengths issued). The prefixes are compared on the first N digits, where N is the
+    // prefix width.
+    private static readonly (int Low, int High, int[] Lengths)[] Networks =
     [
-        (4, 4),             // Visa
-        (51, 55),           // Mastercard
-        (2221, 2720),       // Mastercard 2-series
-        (34, 34),           // American Express
-        (37, 37),           // American Express
-        (6011, 6011),       // Discover
-        (644, 649),         // Discover
-        (65, 65),           // Discover
-        (30, 30),           // Diners Club International
-        (36, 36),           // Diners Club International
-        (38, 39),           // Diners Club International
-        (3528, 3589),       // JCB
-        (62, 62),           // UnionPay, which also covers Discover's co-branded 622126-622925
+        (4, 4, [13, 16, 19]),       // Visa
+        (51, 55, [16]),             // Mastercard
+        (2221, 2720, [16]),         // Mastercard 2-series
+        (34, 34, [15]),             // American Express
+        (37, 37, [15]),             // American Express
+        (6011, 6011, From16To19),   // Discover
+        (644, 649, From16To19),     // Discover
+        (65, 65, From16To19),       // Discover
+        (30, 30, From14To19),       // Diners Club International
+        (36, 36, From14To19),       // Diners Club International
+        (38, 39, From14To19),       // Diners Club International
+        (3528, 3589, From16To19),   // JCB
+        (62, 62, From16To19),       // UnionPay, which also covers Discover's co-branded 622126-622925
     ];
 
     private static readonly JsonReaderOptions ReaderOptions = new() { CommentHandling = JsonCommentHandling.Disallow };
@@ -92,7 +106,7 @@ public static class CardNumberDetector
                     path.BeginValue();
                     var text = reader.TokenType == JsonTokenType.String
                         ? reader.GetString()!
-                        : Encoding.UTF8.GetString(reader.ValueSpan);
+                        : IntegerPart(reader.ValueSpan);
                     var segments = path.Segments();
                     if (!IsExcluded(segments, excludedPaths) && ContainsCardNumber(text))
                     {
@@ -110,6 +124,13 @@ public static class CardNumberDetector
         return CardDetectionResult.None;
     }
 
+    // A card number is a whole number, so the digits after the point, or in the exponent, are never part of one.
+    private static string IntegerPart(ReadOnlySpan<byte> number)
+    {
+        var end = number.IndexOfAny((byte)'.', (byte)'e', (byte)'E');
+        return Encoding.UTF8.GetString(end < 0 ? number : number[..end]);
+    }
+
     // segments holds every ancestor path and then the value's own: "$.a", "$.a.b", "$.a.b[0]".
     private static bool IsExcluded(List<string> segments, IReadOnlySet<string> excludedPaths) =>
         excludedPaths.Count > 0 && segments.Exists(excludedPaths.Contains);
@@ -117,9 +138,12 @@ public static class CardNumberDetector
     /// <summary>
     /// True when the text holds a card number: a window of whole digit groups, joined by single spaces or dashes, with
     /// 13 to 19 digits in all. A group is a maximal run of digits, so a 20-digit id is never cut into a 16-digit match.
+    /// A group inside a hash or a GUID never starts or joins a window.
     /// </summary>
     internal static bool ContainsCardNumber(string text)
     {
+        var identifiers = FindIdentifiers(text);
+        var nextIdentifier = 0;
         var groups = new List<(int Start, int Length)>();
         var digits = new StringBuilder(MaxDigits);
         var i = 0;
@@ -141,6 +165,17 @@ public static class CardNumberDetector
                     i++;
                 }
 
+                // Groups and identifiers both run left to right, so one pass over each is enough.
+                while (nextIdentifier < identifiers.Count && identifiers[nextIdentifier].End <= start)
+                {
+                    nextIdentifier++;
+                }
+
+                if (nextIdentifier < identifiers.Count && identifiers[nextIdentifier].Start <= start)
+                {
+                    break;
+                }
+
                 groups.Add((start, i - start));
                 if (i + 1 < text.Length && (text[i] == ' ' || text[i] == '-') && char.IsAsciiDigit(text[i + 1]))
                 {
@@ -158,6 +193,92 @@ public static class CardNumberDetector
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The hashes and GUIDs in the text, in order. Each is a whole token, with no letter or digit on either side, so a
+    /// digit group is either fully inside one or fully outside. The text is read once: a body can be large and hostile.
+    /// </summary>
+    private static List<(int Start, int End)> FindIdentifiers(string text)
+    {
+        var identifiers = new List<(int Start, int End)>();
+        var i = 0;
+        while (i < text.Length)
+        {
+            if (!char.IsAsciiLetterOrDigit(text[i]))
+            {
+                i++;
+                continue;
+            }
+
+            var start = i;
+            if (StartsWithGuid(text.AsSpan(start)))
+            {
+                i += GuidLength;
+                identifiers.Add((start, i));
+                continue;
+            }
+
+            while (i < text.Length && char.IsAsciiLetterOrDigit(text[i]))
+            {
+                i++;
+            }
+
+            if (IsHexToken(text.AsSpan(start, i - start)))
+            {
+                identifiers.Add((start, i));
+            }
+        }
+
+        return identifiers;
+    }
+
+    private static bool IsHexToken(ReadOnlySpan<char> token)
+    {
+        if (token.Length < MinHexTokenLength)
+        {
+            return false;
+        }
+
+        var letters = 0;
+        foreach (var c in token)
+        {
+            if (!char.IsAsciiHexDigit(c))
+            {
+                return false;
+            }
+
+            if (char.IsAsciiLetter(c))
+            {
+                letters++;
+            }
+        }
+
+        return letters >= MinHexTokenLetters;
+    }
+
+    // Written out because Guid.TryParseExact also accepts text that is not all hex, such as a leading 0x. With no letter,
+    // the text is only digits and dashes, which is also how people write a card number, so it stays in the card check.
+    private static bool StartsWithGuid(ReadOnlySpan<char> text)
+    {
+        if (text.Length < GuidLength || (text.Length > GuidLength && char.IsAsciiLetterOrDigit(text[GuidLength])))
+        {
+            return false;
+        }
+
+        var hasLetter = false;
+        for (var i = 0; i < GuidLength; i++)
+        {
+            var isValid = i is 8 or 13 or 18 or 23 ? text[i] == '-' : char.IsAsciiHexDigit(text[i]);
+            if (!isValid)
+            {
+                return false;
+            }
+
+            hasLetter |= char.IsAsciiLetter(text[i]);
+        }
+
+        return hasLetter;
     }
 
     private static bool ChainHoldsCardNumber(string text, List<(int Start, int Length)> groups, StringBuilder digits)
@@ -184,15 +305,15 @@ public static class CardNumberDetector
         return false;
     }
 
-    private static bool IsCardNumber(StringBuilder digits) => HasCardPrefix(digits) && PassesLuhn(digits);
+    private static bool IsCardNumber(StringBuilder digits) => IsIssuedByANetwork(digits) && PassesLuhn(digits);
 
-    private static bool HasCardPrefix(StringBuilder digits)
+    private static bool IsIssuedByANetwork(StringBuilder digits)
     {
-        foreach (var (low, high) in Prefixes)
+        foreach (var (low, high, lengths) in Networks)
         {
             var width = low.ToString(CultureInfo.InvariantCulture).Length;
             var prefix = int.Parse(digits.ToString(0, width), CultureInfo.InvariantCulture);
-            if (prefix >= low && prefix <= high)
+            if (prefix >= low && prefix <= high && lengths.Contains(digits.Length))
             {
                 return true;
             }

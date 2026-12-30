@@ -31,7 +31,7 @@ The same section's co-branded table adds four more, all detected through their V
 
 ## Card ranges
 
-`CardNumberDetector` flags a prefix from every network below. Card M3-04 named only the first four; Stripe also publishes Diners Club, JCB, and UnionPay test numbers, so Jeff chose to cover every published network (December 13, 2026).
+`CardNumberDetector` flags a prefix from every network below, at the lengths that network issues. Card M3-04 named only the first four; Stripe also publishes Diners Club, JCB, and UnionPay test numbers, so Jeff chose to cover every published network (December 13, 2026).
 
 Published source: [Wikipedia, Payment card number, IIN ranges](https://en.wikipedia.org/wiki/Payment_card_number), read December 13, 2026:
 
@@ -45,11 +45,11 @@ Published source: [Wikipedia, Payment card number, IIN ranges](https://en.wikipe
 | JCB | 3528-3589 | 16-19 |
 | UnionPay | 62 | 16-19 |
 
-UnionPay's 62 also covers Discover's co-branded 622126-622925. The detector checks prefixes only, not each network's lengths: any 13- to 19-digit run with a listed prefix that passes the Luhn check is flagged.
+UnionPay's 62 also covers Discover's co-branded 622126-622925. Until card P-01, the detector ignored the Lengths column. [ADR 0007](../../../docs/adr/0007-card-number-detection.md) records the current rules.
 
 ## Synthetic negatives
 
-The tests also use numbers that must not be flagged. They are synthetic, built to fail exactly one check:
+The tests also use values that must not be flagged. They are synthetic, built to fail exactly one check:
 
 | Number | Why it is not a card number |
 | --- | --- |
@@ -57,3 +57,8 @@ The tests also use numbers that must not be flagged. They are synthetic, built t
 | 1234567890000007 | Passes Luhn; prefix 1 is no card network |
 | 411100000008 | 12 digits |
 | 41110000000000000008 | 20 digits |
+| 5500000000004 | Passes Luhn; Mastercard issues no 13-digit number |
+| 400000000000006 | Passes Luhn; Visa issues no 15-digit number |
+| 6200000000000 | Passes Luhn; UnionPay issues no 13-digit number |
+
+The hashes, GUIDs, and decimals in the tests are random values, found by sampling, that hold a digit run with a card prefix that passes Luhn. The other numbers in the length tests are a prefix from the table above, zeros, and a check digit.
