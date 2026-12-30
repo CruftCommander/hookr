@@ -128,6 +128,57 @@ public sealed class CardNumberDetectorTests
         Scan(string.Empty).Detected.ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData("text=my+card+is+4242+4242+4242+4242")]                                                       // a Slack slash command
+    [InlineData("text=my%20card%20is%204242%204242%204242%204242")]
+    [InlineData("text=4242%2D4242%2d4242-4242")]                                                               // encoded dashes, in either case
+    [InlineData("text=card%204242424242424242")]
+    [InlineData("payload=%7B%22n%22%3A%224242424242424242%22%7D")]                                             // a Slack interaction
+    [InlineData("payload=%7B%22id%22%3A%2246075d07-1216-4fd4-8452-4160156265c8%22%2C%22n%22%3A%224242+4242+4242+4242%22%7D")]
+    [InlineData("text=%34%32%34%32424242424242")]                                                              // encoded digits
+    public void Detects_a_card_number_in_a_form_encoded_body(string body) =>
+        Scan(body).FieldPath.ShouldBe("$");
+
+    [Theory]
+    [InlineData("text=4242424242424242%30")]   // decoded, a 17-digit number
+    [InlineData("text=4242424242424242+1")]
+    public void A_card_number_in_the_undecoded_body_is_still_detected(string body) =>
+        Scan(body).FieldPath.ShouldBe("$");
+
+    [Theory]
+    [InlineData("command=%2Fdeploy&text=build+4711+to+staging&user_name=jo")]
+    [InlineData("text=4242%2B4242%2B4242%2B4242")]      // a literal plus joins no groups, in JSON or here
+    [InlineData("text=4242++4242++4242++4242")]         // two spaces between groups
+    [InlineData("a=4242&b=4242&c=4242&d=4242")]
+    [InlineData("commit=99dce6cfd38d1dfaa68f079e91a5386509332399&at=now+then")]
+    public void Does_not_flag_a_form_encoded_body_with_no_card_number(string body) =>
+        Scan(body).Detected.ShouldBeFalse();
+
+    [Theory]
+    [InlineData("100%")]
+    [InlineData("%4")]
+    [InlineData("%zz")]
+    [InlineData("%%%+%")]
+    [InlineData("%FF%C3+%00")]                          // decodes to bytes that are not UTF-8
+    public void A_broken_escape_is_left_alone_and_the_rest_is_still_scanned(string broken)
+    {
+        Scan($"a={broken}&text=none").Detected.ShouldBeFalse();
+        Scan($"a={broken}&text=4242+4242+4242+4242").Detected.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_body_that_is_not_UTF_8_never_throws()
+    {
+        byte[] notUtf8 = [0xFF, 0xC3, (byte)'%', 0xFE, (byte)'+', 0x00];
+
+        CardNumberDetector.Scan(notUtf8).Detected.ShouldBeFalse();
+        CardNumberDetector.Scan([.. notUtf8, .. "&text=4242+4242+4242+4242"u8]).Detected.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_JSON_body_is_not_form_decoded() =>
+        Scan("""{"text":"4242+4242+4242+4242"}""").Detected.ShouldBeFalse();
+
     [Fact]
     public void Finds_a_card_number_inside_a_longer_chain_of_groups()
     {
