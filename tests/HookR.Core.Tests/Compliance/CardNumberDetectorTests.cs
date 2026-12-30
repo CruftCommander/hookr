@@ -103,6 +103,7 @@ public sealed class CardNumberDetectorTests
     [InlineData("$.a[*].b.id", """{"a":[{"b":"N"}]}""", "$.a[0].b")]            // the parent of the excluded field
     [InlineData("$.a[*].b", """{"c":[{"b":"N"}]}""", "$.c[0].b")]               // another list
     [InlineData("$['a[*]']", """{"a":["N"]}""", "$.a[0]")]                      // [*] in a quoted name is not a wildcard
+    [InlineData("x[*]", """["N"]""", "$[0]")]                                   // no leading $; startup refuses this one
     [InlineData("$[*]", "\"N\"", "$")]                                          // a scalar body
     public void A_wildcard_index_matches_only_an_array_index_at_its_own_position(string excluded, string body, string reported) =>
         Scan(body.Replace("N", "4242424242424242", StringComparison.Ordinal), excluded).FieldPath.ShouldBe(reported);

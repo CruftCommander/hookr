@@ -60,8 +60,9 @@ public sealed class SourceOptions
 
     /// <summary>
     /// Field paths the card-number detector skips, exactly as a rejection reports them, for example
-    /// <c>$.data.object.id</c>. An exclusion covers the field and everything under it. Use it for a known id field that a
-    /// false positive named.
+    /// <c>$.data.object.id</c>. Write <c>[*]</c> for any index of an array, for example <c>$.line_items[*].id</c>. An
+    /// exclusion covers the field and everything under it, so a card number typed there is stored. Use it for a known id
+    /// field that a false positive named.
     /// </summary>
     public IList<string> CardDetectionExcludedPaths { get; } = [];
 

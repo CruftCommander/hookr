@@ -26,6 +26,9 @@ public static class CardNumberDetector
     private const int MinHexTokenLength = 24;
     private const int MinHexTokenLetters = 3;
 
+    // In an excluded path, stands for every index of an array.
+    private const string AnyIndex = "[*]";
+
     // A GUID in its hyphenated form, 8-4-4-4-12.
     private const int GuidLength = 36;
 
@@ -60,8 +63,8 @@ public static class CardNumberDetector
     /// </summary>
     /// <param name="body">The raw request body.</param>
     /// <param name="excludedPaths">
-    /// The source's excluded field paths, written as <see cref="CardDetectionResult.FieldPath"/> reports them. A value
-    /// at an excluded path, or anywhere under it, is not scanned.
+    /// The source's excluded field paths, written as <see cref="CardDetectionResult.FieldPath"/> reports them, except
+    /// that <c>[*]</c> stands for any array index. A value at an excluded path, or anywhere under it, is not scanned.
     /// </param>
     /// <returns>The first match, or <see cref="CardDetectionResult.None"/>.</returns>
     public static CardDetectionResult Scan(ReadOnlySpan<byte> body, IReadOnlySet<string>? excludedPaths = null)
@@ -89,6 +92,7 @@ public static class CardNumberDetector
     {
         var reader = new Utf8JsonReader(body, ReaderOptions);
         var path = new JsonPathTracker();
+        string[] wildcardPaths = [.. excludedPaths.Where(p => p.StartsWith('$') && p.Contains(AnyIndex, StringComparison.Ordinal))];
 
         while (reader.Read())
         {
@@ -116,7 +120,7 @@ public static class CardNumberDetector
                         ? reader.GetString()!
                         : IntegerPart(reader.ValueSpan);
                     var segments = path.Segments();
-                    if (!IsExcluded(segments, excludedPaths) && ContainsCardNumber(text))
+                    if (!IsExcluded(segments, excludedPaths, wildcardPaths) && ContainsCardNumber(text))
                     {
                         return CardDetectionResult.At(segments[^1]);
                     }
@@ -140,8 +144,45 @@ public static class CardNumberDetector
     }
 
     // segments holds every ancestor path and then the value's own: "$.a", "$.a.b", "$.a.b[0]".
-    private static bool IsExcluded(List<string> segments, IReadOnlySet<string> excludedPaths) =>
-        excludedPaths.Count > 0 && segments.Exists(excludedPaths.Contains);
+    private static bool IsExcluded(List<string> segments, IReadOnlySet<string> excludedPaths, string[] wildcardPaths) =>
+        excludedPaths.Count > 0
+        && (segments.Exists(excludedPaths.Contains) || Array.Exists(wildcardPaths, path => CoversWithWildcard(path, segments)));
+
+    /// <summary>
+    /// True when the excluded path names the value or one of its ancestors. It is compared one segment at a time, so
+    /// <c>[*]</c> matches only a real array index, never the same text inside a quoted name.
+    /// </summary>
+    private static bool CoversWithWildcard(string excludedPath, List<string> segments)
+    {
+        var rest = excludedPath.AsSpan(1);
+        var start = 1;
+        foreach (var path in segments)
+        {
+            // What this level adds to its parent's path: ".a", "['a b']", or "[0]".
+            var segment = path.AsSpan(start);
+            start = path.Length;
+
+            if (rest.StartsWith(segment, StringComparison.Ordinal))
+            {
+                rest = rest[segment.Length..];
+            }
+            else if (rest.StartsWith(AnyIndex, StringComparison.Ordinal) && segment[0] == '[' && segment[1] != '\'')
+            {
+                rest = rest[AnyIndex.Length..];
+            }
+            else
+            {
+                return false;
+            }
+
+            if (rest.IsEmpty)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// True when the text holds a card number: a window of whole digit groups, joined by single spaces or dashes, with
