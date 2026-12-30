@@ -248,6 +248,42 @@ public sealed class SourceOptionsValidatorTests
         ]);
     }
 
+    [Theory]
+    [InlineData("$.line_items[*].id")]
+    [InlineData("$[*]")]
+    [InlineData("$.a[*].b[0]['card number'][*]")]
+    [InlineData("$['it\\'s'][*]['back\\\\slash']")]
+    [InlineData("$['*']")]          // a * in a quoted name is part of the name
+    [InlineData("$['a[*]b'].id")]
+    public void A_card_check_exclusion_may_use_a_star_as_an_array_index_or_in_a_quoted_name(string path)
+    {
+        var source = Source("github", "s");
+        source.CardDetectionExcludedPaths.Add(path);
+
+        Validate(("ci", source)).Succeeded.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData("$.*")]
+    [InlineData("$.a[*")]
+    [InlineData("$.a*")]
+    [InlineData("$*")]
+    [InlineData("$.a*]")]
+    [InlineData("$.a[**]")]
+    [InlineData("$.a[1*]")]
+    [InlineData("$.a[*]id")]
+    [InlineData("$.line-items[*].id")]   // a rejection reports this name quoted, so this entry would never match
+    [InlineData("$.a[*].id\n")]
+    [InlineData("$['a'b*']")]
+    public void A_card_check_exclusion_with_a_star_anywhere_else_fails(string path)
+    {
+        var source = Source("github", "s");
+        source.CardDetectionExcludedPaths.Add("$.ok[*]");
+        source.CardDetectionExcludedPaths.Add(path);
+
+        Failures(("ci", source)).ShouldBe([$"Source 'ci': CardDetectionExcludedPaths[1] '{path}' is not a valid field path: write * only as [*], for any array index, and every other part as a rejection reports it."]);
+    }
+
     [Fact]
     public void Event_type_settings_on_a_provider_scheme_fail()
     {
