@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 
@@ -54,7 +55,8 @@ public static class CardNumberDetector
 
     /// <summary>
     /// Scans a body. A JSON body is walked value by value, skipping any value at or under an excluded path. A body that
-    /// is not valid JSON is scanned whole as UTF-8 text, and a match there is reported at <c>$</c>.
+    /// is not valid JSON is scanned whole as UTF-8 text, as it arrived and then form-decoded, and a match in either is
+    /// reported at <c>$</c>.
     /// </summary>
     /// <param name="body">The raw request body.</param>
     /// <param name="excludedPaths">
@@ -73,9 +75,15 @@ public static class CardNumberDetector
         catch (JsonException)
         {
             // Not JSON (or JSON this reader refuses): scan it all, so a card number never slips past as plain text.
-            return ContainsCardNumber(Encoding.UTF8.GetString(body)) ? CardDetectionResult.At("$") : CardDetectionResult.None;
+            var text = Encoding.UTF8.GetString(body);
+            return ContainsCardNumber(text) || FormDecodedHoldsCardNumber(text) ? CardDetectionResult.At("$") : CardDetectionResult.None;
         }
     }
+
+    // A form-encoded body, such as a Slack slash command, writes "4242 4242" as "4242+4242" or "4242%204242". The detector
+    // sees no headers, so it decodes any body that is not JSON. UrlDecode leaves a broken escape as it is and never throws.
+    private static bool FormDecodedHoldsCardNumber(string text) =>
+        text.AsSpan().ContainsAny('+', '%') && ContainsCardNumber(WebUtility.UrlDecode(text));
 
     private static CardDetectionResult ScanJson(ReadOnlySpan<byte> body, IReadOnlySet<string> excludedPaths)
     {
@@ -305,7 +313,8 @@ public static class CardNumberDetector
         return false;
     }
 
-    private static bool IsCardNumber(StringBuilder digits) => IsIssuedByANetwork(digits) && PassesLuhn(digits);
+    // Luhn runs first because it is cheap and rules out nine numbers in ten.
+    private static bool IsCardNumber(StringBuilder digits) => PassesLuhn(digits) && IsIssuedByANetwork(digits);
 
     private static bool IsIssuedByANetwork(StringBuilder digits)
     {

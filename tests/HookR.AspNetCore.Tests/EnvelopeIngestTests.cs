@@ -97,6 +97,32 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
     }
 
     [Fact]
+    public async Task A_signed_Slack_form_body_holding_a_published_test_card_number_stores_no_payload()
+    {
+        var body = $"command=%2Fpay&text=my+card+is+4242+4242+4242+4242&trigger_id={UniqueToken.New()}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(body));
+
+        using var response = await PostSlackFormAsync(body);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        (await CountAsync("SELECT count(*) FROM inbox_events WHERE body_sha256 = @p", hash)).ShouldBe(0);
+        (await CountAsync("SELECT count(*) FROM card_data_rejections WHERE source = 'slack' AND dedup_key = @p AND matched_field_path = '$' AND reason_code = 'card_number'", "sha256:" + Convert.ToHexStringLower(hash))).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_Slack_form_body_with_no_card_number_is_stored_byte_for_byte()
+    {
+        var body = $"command=%2Fdeploy&text=build+4711%20to+100%&trigger_id={UniqueToken.New()}";
+
+        using var response = await PostSlackFormAsync(body);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        var stored = CapturedFor(Encoding.UTF8.GetBytes(body));
+        stored.DataContentType.ShouldBe("application/x-www-form-urlencoded");
+        (await PayloadAsync(stored.Id)).ShouldBe(Encoding.UTF8.GetBytes(body));
+    }
+
+    [Fact]
     public async Task A_card_number_in_an_excluded_field_is_stored()
     {
         var body = Encoding.UTF8.GetBytes($$$$"""{"id":"evt_{{{{UniqueToken.New()}}}}","type":"charge.succeeded","data":{"object":{"reference":"4242424242424242"}}}""");
@@ -208,6 +234,15 @@ public sealed class EnvelopeIngestTests(IngestFixture fixture) : IClassFixture<I
         using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/stripe") { Content = new ByteArrayContent(body) };
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         request.Headers.Add("Stripe-Signature", Signing.Stripe(fixture.StripeSecret, timestamp, Encoding.UTF8.GetString(body)));
+        return await fixture.Factory.CreateClient().SendAsync(request, Ct);
+    }
+
+    private async Task<HttpResponseMessage> PostSlackFormAsync(string body)
+    {
+        var timestamp = IngestFixture.Now.ToUnixTimeSeconds();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/hooks/slack") { Content = new StringContent(body, Encoding.UTF8, "application/x-www-form-urlencoded") };
+        request.Headers.Add("X-Slack-Signature", Signing.Slack(fixture.SlackSecret, timestamp, body));
+        request.Headers.Add("X-Slack-Request-Timestamp", timestamp.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return await fixture.Factory.CreateClient().SendAsync(request, Ct);
     }
 
