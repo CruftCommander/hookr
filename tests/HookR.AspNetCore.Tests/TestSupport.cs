@@ -102,9 +102,9 @@ public static class Signing
 
 /// <summary>
 /// Unique values for webhook bodies that ingest must store. Ingest refuses any body with a card number in it (plan,
-/// Compliance), and a random hex GUID holds a run of 13 to 19 digits that starts with a card prefix and passes the Luhn
-/// check about once in every 1,500 draws, so a GUID in a body made a test fail at random. A token carries the same 128
-/// random bits as the letters a to p: just as unique, and with no digit the card check could match.
+/// Compliance). Before ADR 0007 the check also matched the digits inside about one random hex GUID in every 1,500, so a
+/// GUID in a body made a test fail at random. A token carries the same 128 random bits as the letters a to p: just as
+/// unique, and with no digit any version of the card check could match.
 /// </summary>
 public static class UniqueToken
 {

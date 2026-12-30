@@ -18,3 +18,4 @@ HookR records each significant design decision as an ADR in this folder, in the 
 | [0004](0004-tenant-isolation.md) | Tenant isolation: tenant id and database roles | Accepted |
 | [0005](0005-deduplication-keys.md) | Deduplication keys | Accepted |
 | [0006](0006-envelope-and-erasure-index.md) | Envelope mapping, erasure index, and card-data rejections | Accepted |
+| [0007](0007-card-number-detection.md) | Card-number detection | Accepted |
