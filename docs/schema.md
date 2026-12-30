@@ -148,20 +148,24 @@ The bulkhead (card M4-05) caps each destination's unexpired leases at `max_concu
 
 ### `subscriptions` (M5)
 
+One row per subscription. [ADR 0008](adr/0008-subscriptions-routing-and-destinations.md) says how the patterns, the filter, and the destination work.
+
 | Column | PostgreSQL | SQL Server | Null | Purpose |
 | --- | --- | --- | --- | --- |
 | `id` | `uuid` | `uniqueidentifier` | No | Primary key |
 | `tenant_id` | `varchar(64)` | `nvarchar(64)` | No | Tenant; row-level security |
 | `source` | `varchar(100)` | `nvarchar(100)` | No | The source it listens to |
-| `event_type_patterns` | `jsonb` | `nvarchar(max)` (JSON) | No | Patterns such as `pull_request.*` |
-| `attribute_filter` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Optional filter on CloudEvents attributes |
-| `destination` | `jsonb` | `nvarchar(max)` (JSON) | No | Sink kind and settings (URL, queue ARN); read at each attempt, so a change applies to the next attempt |
-| `destination_key` | `varchar(500)` | `nvarchar(500)` | No | Links to `destination_health` |
+| `event_type_patterns` | `jsonb` | `nvarchar(max)` (JSON) | No | At least one pattern, such as `pull_request.*`, matched against `ce_type` after its `{source}.` prefix |
+| `attribute_filter` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Attribute names and exact values, such as `{"datacontenttype": "application/json"}`; null when there is no filter |
+| `destination` | `jsonb` | `nvarchar(max)` (JSON) | No | Sink kind and its settings as JSON (URL, queue ARN), never a secret; read at each attempt, so a change applies to the next attempt |
+| `destination_key` | `varchar(500)` | `nvarchar(500)` | No | Links to `destination_health`; holds the subscription id until shared destinations are decided (ADR 0008, open question 2) |
 | `max_attempts` | `integer` | `int` | No | Retry policy: attempts before dead-lettering |
 | `max_age` | `interval` | `bigint` (seconds) | No | Retry policy: default 24 hours |
 | `paused` | `boolean` | `bit` | No | Paused rows stay unclaimed without spending attempts |
 | `deleted_at` | `timestamptz` | `datetimeoffset(6)` | Yes | Soft delete; its pending and leased rows move to `Cancelled` |
-| `created_at`, `updated_at` | `timestamptz` | `datetimeoffset(6)` | No | Audit |
+| `created_at`, `updated_at` | `timestamptz` | `datetimeoffset(6)` | No | Audit (application `TimeProvider`) |
+
+Index: `ix_subscriptions_source` on `tenant_id`, `source`, for rows that are not deleted; ingest reads it once per event.
 
 The outbound signing secret for `rotate-secret` is not designed here. How it is stored is a security control, decided with M5 (ADR 0003, open question 6).
 
