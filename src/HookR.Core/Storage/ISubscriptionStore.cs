@@ -9,7 +9,17 @@ namespace HookR.Core.Storage;
 /// </summary>
 public interface ISubscriptionStore : ISubscriptionReader
 {
-    /// <summary>Writes a new subscription. It receives events accepted from then on, never older ones.</summary>
+    /// <summary>
+    /// Returns every subscription of the current tenant, in id order, whatever its source: paused ones included, deleted
+    /// ones never. It also finds one whose source is no longer configured.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    Task<IReadOnlyList<Subscription>> ListAllAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Writes a new subscription. It receives events accepted from then on. An older event reaches it only through a
+    /// filtered replay that names it (ADR 0008, decision 3).
+    /// </summary>
     /// <param name="subscription">The subscription, with a new version 7 GUID as its id.</param>
     /// <param name="cancellationToken">Cancels the write; nothing is committed when it fires before the commit.</param>
     Task CreateAsync(Subscription subscription, CancellationToken cancellationToken);

@@ -158,7 +158,7 @@ One row per subscription. [ADR 0008](adr/0008-subscriptions-routing-and-destinat
 | `event_type_patterns` | `jsonb` | `nvarchar(max)` (JSON) | No | At least one pattern, such as `pull_request.*`, matched against `ce_type` after its `{source}.` prefix |
 | `attribute_filter` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Attribute names and exact values, such as `{"datacontenttype": "application/json"}`; null when there is no filter |
 | `destination` | `jsonb` | `nvarchar(max)` (JSON) | No | Sink kind and its settings as JSON (URL, queue ARN), never a secret; read at each attempt, so a change applies to the next attempt |
-| `destination_key` | `varchar(500)` | `nvarchar(500)` | No | Links to `destination_health`; holds the subscription id until shared destinations are decided (ADR 0008, open question 2) |
+| `destination_key` | `varchar(500)` | `nvarchar(500)` | No | Links to `destination_health`; holds the subscription id until subscriptions share destinations (ADR 0008, open question 1) |
 | `max_attempts` | `integer` | `int` | No | Retry policy: attempts before dead-lettering |
 | `max_age` | `interval` | `bigint` (seconds) | No | Retry policy: default 24 hours |
 | `paused` | `boolean` | `bit` | No | Paused rows stay unclaimed without spending attempts |
@@ -167,7 +167,7 @@ One row per subscription. [ADR 0008](adr/0008-subscriptions-routing-and-destinat
 
 Index: `ix_subscriptions_source` on `tenant_id`, `source`, for rows that are not deleted; ingest reads it once per event.
 
-The outbound signing secret for `rotate-secret` is not designed here. How it is stored is a security control, decided with M5 (ADR 0003, open question 6).
+The outbound signing secret is never stored here. For v0.1.0 a subscription holds only a reference to it, and the value comes from configuration ([ADR 0008](adr/0008-subscriptions-routing-and-destinations.md), decision 6). The card that creates this table adds the reference column.
 
 ## Roles
 

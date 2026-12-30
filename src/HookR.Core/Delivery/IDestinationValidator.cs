@@ -3,8 +3,9 @@ using HookR.Core.Routing;
 namespace HookR.Core.Delivery;
 
 /// <summary>
-/// Checks a subscription against the rules of one destination kind before it is saved (ADR 0008, decision 4). Kept apart
-/// from <see cref="IDestinationSink"/>, so the admin API can check a destination without being able to send to it.
+/// What the admin API needs from one destination kind (ADR 0008, decision 4): checking a subscription before it is saved,
+/// and hiding what its settings may not show. Kept apart from <see cref="IDestinationSink"/>, so the admin API can check a
+/// destination without being able to send to it.
 /// </summary>
 public interface IDestinationValidator
 {
@@ -13,10 +14,19 @@ public interface IDestinationValidator
 
     /// <summary>
     /// Every problem with the subscription's destination; empty when valid. A message names the setting and never repeats
-    /// its value. It makes no network call.
+    /// its value or an address it resolved to. It may look up a host name, for an early SSRF check, but it never contacts
+    /// the destination. Passing is not a promise: the sink checks again on every attempt.
     /// </summary>
     /// <param name="subscription">
     /// The whole subscription, not only its destination, because a kind can have a rule about more than its own settings.
     /// </param>
-    IReadOnlyList<string> Validate(Subscription subscription);
+    /// <param name="cancellationToken">Cancels the check.</param>
+    Task<IReadOnlyList<string>> ValidateAsync(Subscription subscription, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The destination as the admin API may show it, with every part of the settings that can carry a secret replaced,
+    /// such as a URL's path and query.
+    /// </summary>
+    /// <param name="destination">A destination of this kind.</param>
+    SubscriptionDestination Mask(SubscriptionDestination destination);
 }
