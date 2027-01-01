@@ -75,7 +75,7 @@ Rejected:
 
 ## Status
 
-Accepted, pending Jeff's ruling on the defaults (decision card of December 13, 2026). Answers [ADR 0003](0003-storage-schema-and-data-access.md), open question 2.
+Accepted. Jeff confirmed the event type names on December 29, 2026, and [ADR 0008](0008-subscriptions-routing-and-destinations.md) matches on them. Answers [ADR 0003](0003-storage-schema-and-data-access.md), open question 2.
 
 ## Consequences
 
