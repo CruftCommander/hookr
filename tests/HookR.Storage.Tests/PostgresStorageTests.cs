@@ -100,6 +100,22 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
     protected override IOutboxStore CreateOutboxStore(string tenantId) =>
         new PostgresOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
+    protected override ISubscriptionStore CreateSubscriptionStore(string tenantId) =>
+        new PostgresSubscriptionStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
+    protected override async Task<StoredSubscription> ReadSubscriptionRowAsync(Guid id)
+    {
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
+        var row = await context.Subscriptions.SingleAsync(s => s.Id == id, Ct);
+        return new StoredSubscription(row.TenantId, row.AttributeFilter, row.DestinationKey, row.SigningSecretRefs, row.DeletedAt);
+    }
+
+    protected override async Task SetSigningSecretRefsAsync(Guid id, string signingSecretRefs)
+    {
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
+        await context.Subscriptions.Where(s => s.Id == id).ExecuteUpdateAsync(set => set.SetProperty(s => s.SigningSecretRefs, signingSecretRefs), Ct);
+    }
+
     protected override ICardDataRejectionStore CreateRejectionStore() =>
         new PostgresCardDataRejectionStore(
             new Factory(fixture.Options()),
@@ -145,7 +161,7 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
     public async Task Outbox_times_come_from_the_database_clock()
     {
         var inboxEvent = NewEvent();
-        await CreateInboxStore().AcceptAsync(inboxEvent, [Guid.CreateVersion7()], Ct);
+        await CreateInboxStore().AcceptAsync(inboxEvent, await NewSubscriptionsAsync(TenantId, 1), Ct);
 
         await using var context = new HookRDbContext(fixture.Options());
         var databaseNow = await context.Database.SqlQuery<DateTimeOffset>($"SELECT now() AS \"Value\"").SingleAsync(Ct);
@@ -175,12 +191,12 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants", "_RowLevelSecurity", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth", "_RequeuedAt"]);
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_AppRoleGrants", "_RowLevelSecurity", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth", "_RequeuedAt", "_Subscriptions"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT table_name AS \"Value\" FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")
             .ToListAsync(Ct);
-        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "destination_health", "inbox_events", "outbox_deliveries", "subject_keys"]);
+        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "destination_health", "inbox_events", "outbox_deliveries", "subject_keys", "subscriptions"]);
     }
 
     [Fact]
@@ -209,6 +225,7 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         script.ShouldContain("DROP TABLE outbox_deliveries");
         script.ShouldContain("DROP TABLE inbox_events");
         script.ShouldContain("DROP TABLE card_data_rejections");
+        script.ShouldContain("DROP TABLE subscriptions");
         script.ShouldContain("REVOKE ALL ON inbox_events FROM hookr_app");
         script.ShouldContain("DROP POLICY tenant_isolation ON inbox_events");
     }

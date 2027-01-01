@@ -19,4 +19,4 @@ HookR records each significant design decision as an ADR in this folder, in the 
 | [0005](0005-deduplication-keys.md) | Deduplication keys | Accepted |
 | [0006](0006-envelope-and-erasure-index.md) | Envelope mapping, erasure index, and card-data rejections | Accepted |
 | [0007](0007-card-number-detection.md) | Card-number detection | Accepted |
-| [0008](0008-subscriptions-routing-and-destinations.md) | Subscriptions, routing, and destinations | Proposed |
+| [0008](0008-subscriptions-routing-and-destinations.md) | Subscriptions, routing, and destinations | Accepted |

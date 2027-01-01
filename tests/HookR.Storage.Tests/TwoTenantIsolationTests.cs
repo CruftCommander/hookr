@@ -13,7 +13,8 @@ namespace HookR.Storage.Tests;
 /// when many transactions for both tenants share a small connection pool.
 /// </summary>
 /// <remarks>
-/// Card M3b-03. Writes go through <see cref="PostgresInboxStore"/>. Reads and outbox updates run as the app role in a
+/// Card M3b-03. Writes go through <see cref="PostgresInboxStore"/> and, since card P-05,
+/// <see cref="PostgresSubscriptionStore"/>. Reads and outbox updates run as the app role in a
 /// transaction that sets the tenant through <see cref="TenantScope"/>, exactly as a store does, because the stores that
 /// read and update the outbox arrive in M4; those cards add their methods to this class. Every cross-tenant check
 /// afterward reads as hookr_migrator, which bypasses row-level security.
@@ -89,7 +90,43 @@ public sealed class TwoTenantIsolationTests(PostgresFixture fixture) : IClassFix
         (await MigratorCountAsync("SELECT count(*) FROM outbox_deliveries WHERE tenant_id IN (@a, @b)")).ShouldBe(2 * TransactionsPerTenant);
     }
 
+    [Fact]
+    public async Task Tenant_A_reads_and_changes_none_of_tenant_B_subscriptions()
+    {
+        var storeA = Subscriptions(fixture.ConnectionString, _tenantA);
+        var storeB = Subscriptions(fixture.ConnectionString, _tenantB);
+        var ownedByA = StorageContractTests.NewSubscription();
+        var ownedByB = StorageContractTests.NewSubscription();
+        await storeA.CreateAsync(ownedByA, Ct);
+        await storeB.CreateAsync(ownedByB, Ct);
+        (await new PostgresInboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(_tenantB, "hookr")))
+            .AcceptAsync(StorageContractTests.NewEvent(), [ownedByB.Id], Ct)).ShouldBe(AcceptResult.Accepted);
+
+        (await storeA.ListAsync(ownedByB.Source, Ct)).Select(s => s.Id).ShouldBe([ownedByA.Id]);
+        (await storeA.ListAllAsync(Ct)).Select(s => s.Id).ShouldBe([ownedByA.Id]);
+        (await storeA.GetAsync(ownedByB.Id, Ct)).ShouldBeNull();
+        (await storeA.UpdateAsync(ownedByB with { Paused = true }, Ct)).ShouldBeFalse();
+        (await storeA.DeleteAsync(ownedByB.Id, Ct)).ShouldBeFalse();
+
+        // Again with no tenant in the statements, so the policy is the only thing that keeps tenant B's row out.
+        await using (var context = new HookRDbContext(fixture.Options()))
+        {
+            await using var transaction = await context.Database.BeginTransactionAsync(Ct);
+            await TenantScope.SetAsync(context, _tenantA, Ct);
+            (await context.Subscriptions.Select(s => s.Id).ToListAsync(Ct)).ShouldBe([ownedByA.Id]);
+            (await context.Database.ExecuteSqlAsync($"UPDATE subscriptions SET paused = true, deleted_at = now()", Ct)).ShouldBe(1);
+            await transaction.CommitAsync(Ct);
+        }
+
+        (await storeB.GetAsync(ownedByB.Id, Ct)).ShouldNotBeNull().Paused.ShouldBeFalse();
+        (await MigratorCountAsync("SELECT count(*) FROM outbox_deliveries WHERE tenant_id = @b AND state = 'Pending'")).ShouldBe(1);
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static PostgresSubscriptionStore Subscriptions(string connectionString, string tenantId) => new(
+        new Factory(PostgresFixture.OptionsFor(connectionString)),
+        new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
     private async Task SeedAsync(string tenantId, int events)
     {
@@ -104,7 +141,7 @@ public sealed class TwoTenantIsolationTests(PostgresFixture fixture) : IClassFix
         var store = new PostgresInboxStore(
             new Factory(PostgresFixture.OptionsFor(connectionString)),
             new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
-        Guid[] ids = [.. Enumerable.Range(0, subscriptions).Select(_ => Guid.CreateVersion7())];
+        var ids = await StorageContractTests.NewSubscriptionsAsync(Subscriptions(connectionString, tenantId), subscriptions);
 
         (await store.AcceptAsync(StorageContractTests.NewEvent(), ids, Ct)).ShouldBe(AcceptResult.Accepted);
     }

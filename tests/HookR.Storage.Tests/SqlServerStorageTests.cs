@@ -99,6 +99,22 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
     protected override IOutboxStore CreateOutboxStore(string tenantId) =>
         new SqlServerOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
+    protected override ISubscriptionStore CreateSubscriptionStore(string tenantId) =>
+        new SqlServerSubscriptionStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
+    protected override async Task<StoredSubscription> ReadSubscriptionRowAsync(Guid id)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        var row = await context.Subscriptions.SingleAsync(s => s.Id == id, Ct);
+        return new StoredSubscription(row.TenantId, row.AttributeFilter, row.DestinationKey, row.SigningSecretRefs, row.DeletedAt);
+    }
+
+    protected override async Task SetSigningSecretRefsAsync(Guid id, string signingSecretRefs)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        await context.Subscriptions.Where(s => s.Id == id).ExecuteUpdateAsync(set => set.SetProperty(s => s.SigningSecretRefs, signingSecretRefs), Ct);
+    }
+
     protected override ICardDataRejectionStore CreateRejectionStore() =>
         new SqlServerCardDataRejectionStore(
             new Factory(fixture.Options()),
@@ -144,7 +160,7 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
     public async Task Accept_writes_several_outbox_rows_in_one_batch()
     {
         var inboxEvent = NewEvent();
-        Guid[] subscriptions = [.. Enumerable.Range(0, 5).Select(_ => Guid.CreateVersion7())];
+        var subscriptions = await NewSubscriptionsAsync(TenantId, 5);
 
         await CreateInboxStore().AcceptAsync(inboxEvent, subscriptions, Ct);
 
@@ -158,7 +174,7 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
     public async Task Outbox_times_come_from_the_database_clock()
     {
         var inboxEvent = NewEvent();
-        await CreateInboxStore().AcceptAsync(inboxEvent, [Guid.CreateVersion7()], Ct);
+        await CreateInboxStore().AcceptAsync(inboxEvent, await NewSubscriptionsAsync(TenantId, 1), Ct);
 
         await using var context = new HookRDbContext(fixture.Options());
         var databaseNow = await context.Database
@@ -198,12 +214,12 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         await context.Database.MigrateAsync(Ct);
         await context.Database.MigrateAsync(Ct);
 
-        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth", "_RequeuedAt"]);
+        (await context.Database.GetAppliedMigrationsAsync(Ct)).Select(m => m[14..]).ShouldBe(["_InitialSchema", "_SecondaryDedupKey", "_SubjectKeys", "_DestinationHealth", "_RequeuedAt", "_Subscriptions"]);
         (await context.Database.GetPendingMigrationsAsync(Ct)).ShouldBeEmpty();
         var tables = await context.Database
             .SqlQuery<string>($"SELECT TABLE_NAME AS [Value] FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo' ORDER BY 1")
             .ToListAsync(Ct);
-        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "destination_health", "inbox_events", "outbox_deliveries", "subject_keys"]);
+        tables.ShouldBe(["__EFMigrationsHistory", "card_data_rejections", "destination_health", "inbox_events", "outbox_deliveries", "subject_keys", "subscriptions"]);
     }
 
     [Fact]
@@ -231,6 +247,7 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         script.ShouldContain("DROP TABLE [outbox_deliveries]");
         script.ShouldContain("DROP TABLE [inbox_events]");
         script.ShouldContain("DROP TABLE [card_data_rejections]");
+        script.ShouldContain("DROP TABLE [subscriptions]");
     }
 
     [Fact]

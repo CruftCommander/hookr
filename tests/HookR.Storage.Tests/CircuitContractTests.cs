@@ -155,7 +155,7 @@ public abstract partial class StorageContractTests
 
     private async Task<(Guid Subscription, IReadOnlyList<Guid> EventIds)> SeedDestinationAsync(string tenant, int rows)
     {
-        var subscription = Guid.CreateVersion7();
+        var subscription = (await NewSubscriptionsAsync(tenant, 1)).Single();
         var inbox = CreateInboxStoreFor(tenant);
         var eventIds = new List<Guid>();
         for (var i = 0; i < rows; i++)
