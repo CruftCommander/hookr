@@ -418,6 +418,86 @@ namespace HookR.Storage.SqlServer.Migrations
                     b.ToTable("subject_keys", (string)null);
                 });
 
+            modelBuilder.Entity("HookR.Storage.SqlServer.Entities.SubscriptionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AttributeFilter")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("attribute_filter");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("Destination")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("destination");
+
+                    b.Property<string>("DestinationKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasColumnName("destination_key");
+
+                    b.Property<string>("EventTypePatterns")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("event_type_patterns");
+
+                    b.Property<long>("MaxAge")
+                        .HasColumnType("bigint")
+                        .HasColumnName("max_age");
+
+                    b.Property<int>("MaxAttempts")
+                        .HasColumnType("int")
+                        .HasColumnName("max_attempts");
+
+                    b.Property<bool>("Paused")
+                        .HasColumnType("bit")
+                        .HasColumnName("paused");
+
+                    b.Property<string>("SigningSecretRefs")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("signing_secret_refs");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasColumnName("source");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasPrecision(6)
+                        .HasColumnType("datetimeoffset(6)")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_subscriptions");
+
+                    b.HasIndex("TenantId", "Source")
+                        .HasDatabaseName("ix_subscriptions_source")
+                        .HasFilter("[deleted_at] IS NULL");
+
+                    b.ToTable("subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("HookR.Storage.SqlServer.Entities.OutboxDeliveryRow", b =>
                 {
                     b.HasOne("HookR.Storage.SqlServer.Entities.InboxEventRow", null)
@@ -426,6 +506,13 @@ namespace HookR.Storage.SqlServer.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_outbox_deliveries_inbox_events");
+
+                    b.HasOne("HookR.Storage.SqlServer.Entities.SubscriptionRow", null)
+                        .WithMany()
+                        .HasForeignKey("SubscriptionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_outbox_deliveries_subscriptions");
                 });
 
             modelBuilder.Entity("HookR.Storage.SqlServer.Entities.SubjectKeyRow", b =>

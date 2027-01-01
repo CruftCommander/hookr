@@ -380,6 +380,83 @@ namespace HookR.Storage.Postgres.Migrations
                     b.ToTable("subject_keys", (string)null);
                 });
 
+            modelBuilder.Entity("HookR.Storage.Postgres.Entities.SubscriptionRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("AttributeFilter")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("attribute_filter");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<string>("Destination")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("destination");
+
+                    b.Property<string>("DestinationKey")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("destination_key");
+
+                    b.Property<string>("EventTypePatterns")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("event_type_patterns");
+
+                    b.Property<TimeSpan>("MaxAge")
+                        .HasColumnType("interval")
+                        .HasColumnName("max_age");
+
+                    b.Property<int>("MaxAttempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("max_attempts");
+
+                    b.Property<bool>("Paused")
+                        .HasColumnType("boolean")
+                        .HasColumnName("paused");
+
+                    b.Property<string>("SigningSecretRefs")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("signing_secret_refs");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("source");
+
+                    b.Property<string>("TenantId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_subscriptions");
+
+                    b.HasIndex("TenantId", "Source")
+                        .HasDatabaseName("ix_subscriptions_source")
+                        .HasFilter("deleted_at IS NULL");
+
+                    b.ToTable("subscriptions", (string)null);
+                });
+
             modelBuilder.Entity("HookR.Storage.Postgres.Entities.OutboxDeliveryRow", b =>
                 {
                     b.HasOne("HookR.Storage.Postgres.Entities.InboxEventRow", null)
@@ -388,6 +465,13 @@ namespace HookR.Storage.Postgres.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_outbox_deliveries_inbox_events");
+
+                    b.HasOne("HookR.Storage.Postgres.Entities.SubscriptionRow", null)
+                        .WithMany()
+                        .HasForeignKey("SubscriptionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_outbox_deliveries_subscriptions");
                 });
 
             modelBuilder.Entity("HookR.Storage.Postgres.Entities.SubjectKeyRow", b =>

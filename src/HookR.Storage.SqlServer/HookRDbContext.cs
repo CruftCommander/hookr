@@ -52,7 +52,7 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
 
         // Every index is declared below. Otherwise EF Core adds one for the outbox's foreign key to subscriptions, which
         // every accepted event would pay for and nothing would read: a subscription's row is never deleted.
-        configurationBuilder.Conventions.Remove(typeof(ForeignKeyIndexConvention));
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
     }
 
     /// <inheritdoc />

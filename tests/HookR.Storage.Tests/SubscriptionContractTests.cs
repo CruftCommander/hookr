@@ -316,7 +316,7 @@ public abstract partial class StorageContractTests
         return ids;
     }
 
-    private Task<IReadOnlyList<Guid>> NewSubscriptionsAsync(string tenant, int count) =>
+    protected Task<IReadOnlyList<Guid>> NewSubscriptionsAsync(string tenant, int count) =>
         NewSubscriptionsAsync(CreateSubscriptionStore(tenant), count);
 
     private static SubscriptionDestination Destination(string settings) =>
