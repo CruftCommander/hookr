@@ -73,6 +73,51 @@ public sealed class CardNumberDetectorTests
     }
 
     [Fact]
+    public void A_wildcard_index_excludes_the_field_in_every_element_and_nothing_else()
+    {
+        const string Id = """{"id":4242424242424242,"note":"ok"}""";
+        const string Flagged = """{"id":4242424242424242,"note":"4242424242424242"}""";
+
+        Scan($$"""{"items":[{{Id}},{{Id}},{{Id}},{{Id}},{{Id}},{{Id}},{{Id}},{{Id}}]}""", "$.items[*].id").Detected.ShouldBeFalse();
+        Scan($$"""{"items":[{{Id}},{{Id}},{{Id}},{{Id}},{{Id}},{{Id}},{{Id}},{{Flagged}}]}""", "$.items[*].id")
+            .FieldPath.ShouldBe("$.items[7].note");
+    }
+
+    [Theory]
+    [InlineData("$.a[*].b[*].id", """{"a":[{"b":[{"id":"N"}]},{"b":[{"id":"N"},{"id":"N"}]}]}""")]   // nested arrays
+    [InlineData("$.a[*].b[1].id", """{"a":[{"b":[{"id":"x"},{"id":"N"}]}]}""")]                      // with an exact index
+    [InlineData("$[*].id", """[{"id":"N"},{"id":"N"}]""")]                                           // the body is an array
+    [InlineData("$[*][*]", """[["N"],["x","N"]]""")]                                                 // an array of arrays
+    [InlineData("$.ids[*]", """{"ids":["x","N"]}""")]                                                // the elements themselves
+    [InlineData("$.a[*].b", """{"a":[{"b":{"c":["N"]}}]}""")]                                        // everything under the field
+    [InlineData("$['line items'][*]['it\\'s']", """{"line items":[{"it's":"N"}]}""")]                // quoted names
+    [InlineData("$['a[*]'][*]", """{"a[*]":["N"]}""")]                                               // a name that holds [*]
+    public void A_wildcard_index_works_at_any_depth(string excluded, string body) =>
+        Scan(body.Replace("N", "4242424242424242", StringComparison.Ordinal), excluded).Detected.ShouldBeFalse();
+
+    [Theory]
+    [InlineData("$.a[*].id", """{"a":{"id":"N"}}""", "$.a.id")]                 // an object, not an array
+    [InlineData("$.a[*]", """{"a":{"*":"N"}}""", "$.a['*']")]                   // a property named *
+    [InlineData("$.a[*].id", """{"a":[{"id2":"N"}]}""", "$.a[0].id2")]          // a longer name
+    [InlineData("$.a[*].id2", """{"a":[{"id":"N"}]}""", "$.a[0].id")]           // a shorter name
+    [InlineData("$.a[*].b.id", """{"a":[{"b":"N"}]}""", "$.a[0].b")]            // the parent of the excluded field
+    [InlineData("$.a[*].b", """{"c":[{"b":"N"}]}""", "$.c[0].b")]               // another list
+    [InlineData("$['a[*]']", """{"a":["N"]}""", "$.a[0]")]                      // [*] in a quoted name is not a wildcard
+    [InlineData("x[*]", """["N"]""", "$[0]")]                                   // no leading $; startup refuses this one
+    [InlineData("$[*]", "\"N\"", "$")]                                          // a scalar body
+    public void A_wildcard_index_matches_only_an_array_index_at_its_own_position(string excluded, string body, string reported) =>
+        Scan(body.Replace("N", "4242424242424242", StringComparison.Ordinal), excluded).FieldPath.ShouldBe(reported);
+
+    [Fact]
+    public void Exact_and_wildcard_exclusions_work_together()
+    {
+        var body = """{"ref":"4242424242424242","items":[{"id":"4242424242424242"}],"note":"4242424242424242"}""";
+
+        Scan(body, "$.ref", "$.items[*].id").FieldPath.ShouldBe("$.note");
+        Scan(body, "$.ref", "$.items[*].id", "$.note").Detected.ShouldBeFalse();
+    }
+
+    [Fact]
     public void The_result_type_has_no_property_that_holds_the_matched_digits()
     {
         var result = Scan("""{"note":"4242 4242 4242 4242"}""");

@@ -33,6 +33,10 @@ public sealed partial class SourceOptionsValidator(IEnumerable<VerifierProvider>
     [GeneratedRegex("^[a-z0-9][a-z0-9-]{0,99}$", RegexOptions.CultureInvariant)]
     private static partial Regex SourceName();
 
+    // A path as the card check reports it, with [*] also allowed as an index: .name, ['quoted name'], [0], or [*].
+    [GeneratedRegex(@"^\$(\.[A-Za-z_][A-Za-z0-9_]*|\['([^'\\]|\\['\\])*'\]|\[([0-9]+|\*)\])+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex WildcardPath();
+
     private IEnumerable<string> ValidateSource(string sourceName, SourceOptions source)
     {
         if (!SourceName().IsMatch(sourceName))
@@ -108,6 +112,10 @@ public sealed partial class SourceOptionsValidator(IEnumerable<VerifierProvider>
             if (string.IsNullOrWhiteSpace(source.CardDetectionExcludedPaths[i]) || !source.CardDetectionExcludedPaths[i].StartsWith('$'))
             {
                 yield return $"CardDetectionExcludedPaths[{i}] must be a field path as a rejection reports it, starting with $.";
+            }
+            else if (source.CardDetectionExcludedPaths[i].Contains('*', StringComparison.Ordinal) && !WildcardPath().IsMatch(source.CardDetectionExcludedPaths[i]))
+            {
+                yield return $"CardDetectionExcludedPaths[{i}] '{source.CardDetectionExcludedPaths[i]}' is not a valid field path: write * only as [*], for any array index, and every other part as a rejection reports it.";
             }
         }
     }
