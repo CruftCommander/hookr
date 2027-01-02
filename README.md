@@ -1,14 +1,14 @@
 # HookR
 
-HookR (Hook Relay) is a generic, resilient webhook ingestion service for .NET. It verifies provider signatures, deduplicates each event, and stores it as a CloudEvents 1.0 envelope. Delivery to HTTP, AWS SQS, AWS SNS, and in-process handlers, with retries and dead letters, is planned for v0.1.0.
+HookR (Hook Relay) is a generic, resilient webhook ingestion service for .NET. It verifies provider signatures, deduplicates each event, and stores it as a CloudEvents 1.0 envelope. Then it delivers the event to each subscriber, over HTTPS, to AWS SQS or SNS, or to a handler in the same process, with retries and dead letters.
 
-> **Status:** in development, with no release yet. HookR receives, verifies, and stores webhooks today. It does not deliver them yet. See [Status](#status).
+> **Status:** in development, with no release yet. HookR receives, verifies, stores, and delivers webhooks today. There is no API to set up a subscription yet. See [Status](#status).
 
 ## Where HookR fits
 
-HookR sits between the services that send you webhooks and the internal services that act on them. In the v0.1.0 design, it verifies, stores, routes, and delivers each event. It never acts on what the event means.
+HookR sits between the services that send you webhooks and the internal services that act on them. It verifies, stores, routes, and delivers each event. It never acts on what the event means.
 
-The diagram shows that design. The verify and persist steps work today; route and deliver are not connected yet.
+The diagram shows the v0.1.0 design. All of it works today except replay from the admin API, which has no sign-in yet.
 
 ```mermaid
 flowchart LR
@@ -78,17 +78,19 @@ HookR has no release or published package yet. This section describes the code o
 - **Storage:** PostgreSQL and SQL Server stores, both tested in CI through Testcontainers. The `HookR.Host` app uses PostgreSQL.
 - **Tenant isolation:** PostgreSQL row-level security on every table.
 - **Card data:** a body that appears to hold a payment card number is not stored. HookR records the rejection and still returns `202 Accepted`. A long id can look like a card number, so each source can exclude known fields from the check.
+- **Routing:** each stored event goes to every subscription that matches its source, its type, and its attributes.
+- **Delivery engine:** leased claims, retries with backoff and `Retry-After`, dead letters, a circuit breaker, and a concurrency limit per destination. Delivery is at least once, and each message carries an idempotency key.
+- **Destinations:** HTTPS with Standard Webhooks signing and a check against private addresses ([ADR 0009](docs/adr/0009-destination-address-check.md)), AWS SQS, standard AWS SNS topics, and in-process handlers. The SQS and SNS sinks are tested against fakes, not against AWS.
 
-### Built and tested, but not connected yet
+### Built and tested, but not open yet
 
-- **Delivery engine:** leased claims, retries with backoff and `Retry-After`, dead letters, a circuit breaker, and a concurrency limit per destination. No sink exists yet, so `HookR.Host` does not start it.
+- **Subscriptions:** HookR stores and follows them, but only code can create one until the admin API has routes for it.
 - **Recovery routes:** replay of one event and bulk requeue of dead letters, under `/api/v1`. Every request gets `401` until admin sign-in exists.
 
 ### Planned for v0.1.0
 
-- Subscriptions and routing, so a stored event reaches the destinations that want it.
-- Sinks: HTTP with Standard Webhooks signing and an SSRF check, AWS SQS, AWS SNS, and in-process handlers.
 - Admin sign-in for the `/api/v1` routes.
+- An admin API for subscriptions: create, change, pause, and test.
 - Read APIs for events, delivery attempts, dead letters, and stats, described in OpenAPI 3.1.
 - More verifiers, including Twilio and SNS.
 - AWS CDK stack in C#, deployed on demand with one-command teardown.
