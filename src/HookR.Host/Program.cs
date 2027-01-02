@@ -50,7 +50,8 @@ builder.Services.AddSingleton<ITenantDatabaseResolver>(services => new SingleTen
 builder.Services.AddSingleton<IInboxStore, PostgresInboxStore>();
 builder.Services.AddSingleton<IOutboxStore, PostgresOutboxStore>();
 builder.Services.AddSingleton<IDeliveryContentReader, PostgresDeliveryContentReader>();
-builder.Services.AddSingleton<ISubscriptionReader, PostgresSubscriptionStore>();
+builder.Services.AddSingleton<ISubscriptionStore, PostgresSubscriptionStore>();
+builder.Services.AddSingleton<ISubscriptionReader>(services => services.GetRequiredService<ISubscriptionStore>());
 builder.Services.AddSingleton<ICardDataRejectionStore, PostgresCardDataRejectionStore>();
 builder.Services.AddSingleton<IDeliveryRecoveryStore, PostgresDeliveryRecoveryStore>();
 builder.Services.AddSingleton<IOutboxSweepStore, PostgresOutboxSweepStore>();
