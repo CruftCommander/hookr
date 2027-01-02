@@ -106,7 +106,7 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
             $"""
             UPDATE outbox_deliveries
             SET created_at = DATEADD(second, -{createdSecondsAgo}, SYSDATETIMEOFFSET()),
-                requeued_at = DATEADD(second, -{requeuedSecondsAgo}, SYSDATETIMEOFFSET())
+                requeued_at = DATEADD(second, -CAST({requeuedSecondsAgo} AS int), SYSDATETIMEOFFSET())
             WHERE tenant_id = {tenantId} AND id = {deliveryId}
             """,
             Ct)).ShouldBe(1);
