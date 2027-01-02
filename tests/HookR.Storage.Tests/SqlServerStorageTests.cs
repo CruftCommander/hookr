@@ -96,6 +96,22 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
         await context.SaveChangesAsync(Ct);
     }
 
+    protected override IOutboxSweepStore CreateSweepStore(string tenantId) =>
+        new SqlServerOutboxSweepStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
+    protected override async Task SetAgeAsync(string tenantId, Guid deliveryId, int createdSecondsAgo, int? requeuedSecondsAgo)
+    {
+        await using var context = new HookRDbContext(fixture.Options());
+        (await context.Database.ExecuteSqlAsync(
+            $"""
+            UPDATE outbox_deliveries
+            SET created_at = DATEADD(second, -{createdSecondsAgo}, SYSDATETIMEOFFSET()),
+                requeued_at = DATEADD(second, -{requeuedSecondsAgo}, SYSDATETIMEOFFSET())
+            WHERE tenant_id = {tenantId} AND id = {deliveryId}
+            """,
+            Ct)).ShouldBe(1);
+    }
+
     protected override IOutboxStore CreateOutboxStore(string tenantId) =>
         new SqlServerOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
