@@ -9,6 +9,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../HookR.Core/HookR.Core.csproj" />
     <ProjectReference Include="../HookR.Verifiers/HookR.Verifiers.csproj" />
   </ItemGroup>

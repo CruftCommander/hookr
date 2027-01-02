@@ -26,6 +26,13 @@
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
   </ItemGroup>
 
+  <ItemGroup Label="Admin sign-in">
+    <!-- Checks the bearer tokens of the admin API (card P-14, ADR 0010). Used only by HookR.AspNetCore. -->
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <!-- Transitive pin: JwtBearer's token library asks for 10.0.2, which has CVE-2026-128145. 10.0.16 is the fix. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+  </ItemGroup>
+
   <ItemGroup Label="AWS sinks">
     <!-- SQS and SNS destinations (card P-13). Used only by HookR.Sinks.Aws. -->
     <PackageVersion Include="AWSSDK.SimpleNotificationService" Version="4.1.100.1" />
