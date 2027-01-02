@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 
@@ -85,7 +86,12 @@ public sealed class IngestFixture : IAsyncLifetime
         Captured = Factory.Services.GetRequiredService<CapturingInboxStore>();
     }
 
-    public WebApplicationFactory<Program> Create(IDictionary<string, string?> settings, Action<IServiceCollection>? configure = null) =>
+    /// <summary>
+    /// A host on these settings. HookR's background services are left out unless <paramref name="runDispatcher"/> is true,
+    /// so no host attempts the deliveries that another test's host wrote to the same database.
+    /// </summary>
+    public WebApplicationFactory<Program> Create(
+        IDictionary<string, string?> settings, Action<IServiceCollection>? configure = null, bool runDispatcher = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -96,6 +102,17 @@ public sealed class IngestFixture : IAsyncLifetime
                 services.AddSingleton<VerifierProvider>(Spy);
                 services.AddSingleton<ILoggerProvider>(Logs);
                 configure?.Invoke(services);
+                if (!runDispatcher)
+                {
+                    // By base class, so a background service added later is left out too.
+                    foreach (var service in services.Where(s => s.ServiceType == typeof(IHostedService)
+                        && s.ImplementationType is { } type
+                        && type.Assembly == typeof(DispatcherService).Assembly
+                        && type.IsSubclassOf(typeof(BackgroundService))).ToList())
+                    {
+                        services.Remove(service);
+                    }
+                }
             });
         });
 
