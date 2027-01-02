@@ -18,6 +18,11 @@ namespace HookR.Core.Routing;
 /// extension name. An event without the attribute does not match. Empty means no filter.
 /// </param>
 /// <param name="Destination">Where its events go. Read again for each attempt, so a change applies to the next one.</param>
+/// <param name="SigningSecretRefs">
+/// The names of the secrets its requests are signed with, such as <c>config:orders-2027</c>, in order; never a secret
+/// (ADR 0008, decision 6). One, or two while a secret is being replaced. Empty when nothing is signed. It has no default,
+/// so code that builds a subscription to save can't drop the names without saying so.
+/// </param>
 /// <param name="MaxAttempts">Attempts before a delivery dead-letters, counting the first.</param>
 /// <param name="MaxAge">How long after a delivery is written, or last requeued, it dead-letters; whole seconds.</param>
 /// <param name="Paused">Whether its deliveries wait unclaimed. A paused subscription still matches new events.</param>
@@ -29,6 +34,7 @@ public sealed record Subscription(
     IReadOnlyList<string> EventTypePatterns,
     IReadOnlyDictionary<string, string> AttributeFilter,
     SubscriptionDestination Destination,
+    IReadOnlyList<string> SigningSecretRefs,
     int MaxAttempts,
     TimeSpan MaxAge,
     bool Paused,

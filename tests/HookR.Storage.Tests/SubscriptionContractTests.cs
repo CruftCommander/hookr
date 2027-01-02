@@ -18,8 +18,6 @@ public abstract partial class StorageContractTests
     /// <summary>The columns the store never returns, read past row-level security, deleted rows included.</summary>
     protected abstract Task<StoredSubscription> ReadSubscriptionRowAsync(Guid id);
 
-    protected abstract Task SetSigningSecretRefsAsync(Guid id, string signingSecretRefs);
-
     [Fact]
     public async Task A_created_subscription_reads_back_with_every_field()
     {
@@ -33,6 +31,7 @@ public abstract partial class StorageContractTests
             MaxAttempts = 7,
             MaxAge = TimeSpan.FromDays(40) + TimeSpan.FromSeconds(1),
             Paused = true,
+            SigningSecretRefs = ["config:orders-2027", "config:orders-2026"],
             UpdatedAt = ReceivedAt.AddMinutes(5),
         };
 
@@ -42,20 +41,24 @@ public abstract partial class StorageContractTests
         var row = await ReadSubscriptionRowAsync(subscription.Id);
         row.TenantId.ShouldBe(tenant);
         row.DestinationKey.ShouldBe(DestinationCircuit.KeyFor(subscription.Id));
-        row.SigningSecretRefs.ShouldBeNull("the card that signs outbound requests fills it");
+        JsonSerializer.Deserialize<string[]>(row.SigningSecretRefs!).ShouldBe(["config:orders-2027", "config:orders-2026"]);
         row.DeletedAt.ShouldBeNull();
     }
 
     [Fact]
-    public async Task An_empty_filter_is_stored_as_null_and_reads_back_empty()
+    public async Task An_empty_filter_and_no_secret_names_are_stored_as_null_and_read_back_empty()
     {
         var store = CreateSubscriptionStore(NewTenant());
         var subscription = NewSubscription();
 
         await store.CreateAsync(subscription, Ct);
 
-        (await ReadSubscriptionRowAsync(subscription.Id)).AttributeFilter.ShouldBeNull();
-        (await store.GetAsync(subscription.Id, Ct)).ShouldNotBeNull().AttributeFilter.ShouldBeEmpty();
+        var row = await ReadSubscriptionRowAsync(subscription.Id);
+        row.AttributeFilter.ShouldBeNull();
+        row.SigningSecretRefs.ShouldBeNull();
+        var stored = (await store.GetAsync(subscription.Id, Ct)).ShouldNotBeNull();
+        stored.AttributeFilter.ShouldBeEmpty();
+        stored.SigningSecretRefs.ShouldBeEmpty();
     }
 
     [Fact]
@@ -104,13 +107,13 @@ public abstract partial class StorageContractTests
         var untouched = NewSubscription();
         await store.CreateAsync(original, Ct);
         await store.CreateAsync(untouched, Ct);
-        await SetSigningSecretRefsAsync(original.Id, """["orders-key"]""");
         var changed = new Subscription(
             original.Id,
             "stripe",
             ["invoice.*"],
             new Dictionary<string, string> { ["region"] = "eu" },
             new SubscriptionDestination("sqs", JsonSerializer.SerializeToElement(new { queue = "orders" })),
+            SigningSecretRefs: ["config:invoices"],
             MaxAttempts: 3,
             MaxAge: TimeSpan.FromHours(1),
             Paused: true,
@@ -121,7 +124,26 @@ public abstract partial class StorageContractTests
 
         ShouldMatch((await store.GetAsync(original.Id, Ct)).ShouldNotBeNull(), changed with { CreatedAt = original.CreatedAt });
         ShouldMatch((await store.GetAsync(untouched.Id, Ct)).ShouldNotBeNull(), untouched);
-        (await ReadSubscriptionRowAsync(original.Id)).SigningSecretRefs.ShouldBe("""["orders-key"]""");
+        (await store.UpdateAsync(changed with { SigningSecretRefs = [] }, Ct)).ShouldBeTrue();
+        (await ReadSubscriptionRowAsync(original.Id)).SigningSecretRefs.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_secret_in_the_place_of_its_name_is_refused_and_never_stored_or_repeated()
+    {
+        var store = CreateSubscriptionStore(NewTenant());
+        var saved = NewSubscription() with { SigningSecretRefs = ["config:orders"] };
+        await store.CreateAsync(saved, Ct);
+        var secret = "whsec_" + Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var pasted = NewSubscription() with { SigningSecretRefs = [secret] };
+
+        var create = await Should.ThrowAsync<ArgumentException>(() => store.CreateAsync(pasted, Ct));
+        var update = await Should.ThrowAsync<ArgumentException>(() => store.UpdateAsync(saved with { SigningSecretRefs = ["config:orders", secret] }, Ct));
+
+        create.ToString().ShouldNotContain(secret);
+        update.ToString().ShouldNotContain(secret);
+        (await store.GetAsync(pasted.Id, Ct)).ShouldBeNull();
+        (await store.GetAsync(saved.Id, Ct)).ShouldNotBeNull().SigningSecretRefs.ShouldBe(["config:orders"]);
     }
 
     [Fact]
@@ -314,6 +336,7 @@ public abstract partial class StorageContractTests
         EventTypePatterns: ["*"],
         AttributeFilter: new Dictionary<string, string>(),
         Destination: Destination("""{"url": "https://example.com/hooks"}"""),
+        SigningSecretRefs: [],
         MaxAttempts: 10,
         MaxAge: TimeSpan.FromHours(24),
         Paused: false,
@@ -345,6 +368,7 @@ public abstract partial class StorageContractTests
         // The collections and the JSON compare by content, which record equality does not do.
         actual.EventTypePatterns.ShouldBe(expected.EventTypePatterns);
         actual.AttributeFilter.OrderBy(entry => entry.Key).ShouldBe(expected.AttributeFilter.OrderBy(entry => entry.Key));
+        actual.SigningSecretRefs.ShouldBe(expected.SigningSecretRefs);
         actual.Destination.Kind.ShouldBe(expected.Destination.Kind);
         JsonElement.DeepEquals(actual.Destination.Settings, expected.Destination.Settings).ShouldBeTrue(actual.Destination.Settings.GetRawText());
         (actual with
@@ -352,6 +376,7 @@ public abstract partial class StorageContractTests
             EventTypePatterns = expected.EventTypePatterns,
             AttributeFilter = expected.AttributeFilter,
             Destination = expected.Destination,
+            SigningSecretRefs = expected.SigningSecretRefs,
         }).ShouldBe(expected);
     }
 
