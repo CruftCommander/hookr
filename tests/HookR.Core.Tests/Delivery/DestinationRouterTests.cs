@@ -102,6 +102,7 @@ public sealed class DestinationRouterTests
     private static DestinationMessage Message(string kind) => new(
         new CloudEventEnvelope(Guid.CreateVersion7(), "github", "github.push", Now, "application/json", null, new Dictionary<string, string>(), "{}"u8.ToArray()),
         new SubscriptionDestination(kind, JsonSerializer.SerializeToElement(new { })),
+        [],
         "key-1",
         Attempt: 1);
 

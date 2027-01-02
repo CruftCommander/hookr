@@ -160,7 +160,7 @@ public sealed class HandlerDeliveryTests(IngestFixture fixture) : IClassFixture<
     {
         var now = DateTimeOffset.UtcNow;
         var subscription = new Subscription(
-            Guid.CreateVersion7(), "github", [eventType], new Dictionary<string, string>(), Handler(handler), 10, TimeSpan.FromHours(24), false, now, now);
+            Guid.CreateVersion7(), "github", [eventType], new Dictionary<string, string>(), Handler(handler), [], 10, TimeSpan.FromHours(24), false, now, now);
         subscription = change?.Invoke(subscription) ?? subscription;
         await fixture.Subscriptions.CreateAsync(subscription, Ct);
         return subscription;

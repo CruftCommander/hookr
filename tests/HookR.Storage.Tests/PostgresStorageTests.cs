@@ -137,12 +137,6 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         return new StoredSubscription(row.TenantId, row.AttributeFilter, row.DestinationKey, row.SigningSecretRefs, row.DeletedAt);
     }
 
-    protected override async Task SetSigningSecretRefsAsync(Guid id, string signingSecretRefs)
-    {
-        await using var context = new HookRDbContext(fixture.MigratorOptions());
-        await context.Subscriptions.Where(s => s.Id == id).ExecuteUpdateAsync(set => set.SetProperty(s => s.SigningSecretRefs, signingSecretRefs), Ct);
-    }
-
     protected override ICardDataRejectionStore CreateRejectionStore() =>
         new PostgresCardDataRejectionStore(
             new Factory(fixture.Options()),

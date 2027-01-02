@@ -90,6 +90,7 @@ public sealed class SubscriptionMatcherTests
         patterns,
         new Dictionary<string, string>(),
         new SubscriptionDestination("http", JsonSerializer.SerializeToElement(new { url = "https://example.com/hooks" })),
+        SigningSecretRefs: [],
         MaxAttempts: 10,
         MaxAge: TimeSpan.FromHours(24),
         Paused: false,
