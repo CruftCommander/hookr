@@ -13,6 +13,40 @@ namespace HookR.Storage.Tests;
 [Trait("Category", "Integration")]
 public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageContractTests, IClassFixture<SqlServerFixture>
 {
+    [Fact]
+    public async Task Diagnose_deadlock()
+    {
+        for (var round = 0; round < 40; round++)
+        {
+            try
+            {
+                await Claims_beside_changes_and_deletes_of_their_subscriptions_never_deadlock();
+            }
+            catch (Microsoft.Data.SqlClient.SqlException e) when (e.Number == 1205)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(8), Ct);
+                await using var connection = new Microsoft.Data.SqlClient.SqlConnection(fixture.ConnectionString);
+                await connection.OpenAsync(Ct);
+                var text = $"ROUND {round}\n";
+                foreach (var sql in new[]
+                {
+                    "SELECT CONVERT(nvarchar(max), x.r.query('.')) FROM (SELECT CAST(target_data AS xml) d FROM sys.dm_xe_session_targets t JOIN sys.dm_xe_sessions s ON s.address = t.event_session_address WHERE s.name = 'system_health' AND t.target_name = 'ring_buffer') b CROSS APPLY b.d.nodes('//event[@name=\"xml_deadlock_report\"]') x(r)",
+                    "SELECT CONVERT(nvarchar(max), p.query_plan) FROM sys.dm_exec_query_stats q CROSS APPLY sys.dm_exec_sql_text(q.sql_handle) t CROSS APPLY sys.dm_exec_query_plan(q.plan_handle) p WHERE t.text LIKE '%claim_token = NEWID(), lease_expires_at = NULL%' AND t.text NOT LIKE '%dm_exec%' AND t.text NOT LIKE '%ended%'",
+                })
+                {
+                    await using var command = new Microsoft.Data.SqlClient.SqlCommand(sql, connection) { CommandTimeout = 60 };
+                    await using var reader = await command.ExecuteReaderAsync(Ct);
+                    while (await reader.ReadAsync(Ct))
+                    {
+                        text += "\n=====\n" + reader.GetString(0);
+                    }
+                }
+
+                Assert.Fail(text);
+            }
+        }
+    }
+
     protected override IInboxStore CreateInboxStore(bool failOutboxInsert = false)
     {
         // EF writes one outbox row with INSERT and several with MERGE; both name the bracketed table.
