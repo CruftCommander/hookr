@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using HookR.Core.Delivery;
 
@@ -8,10 +10,11 @@ namespace HookR.Sinks.Http;
 
 /// <summary>
 /// Posts an event to a URL as a CloudEvents JSON envelope, signed under the Standard Webhooks specification (card P-11).
-/// Any <c>2xx</c> is a success; everything else is a failed attempt. It is internal, so nothing outside this project can
-/// use it before the address check of card P-12 exists.
+/// Any <c>2xx</c> is a success; everything else is a failed attempt. It makes its own connections through
+/// <see cref="DestinationConnector"/>, so there is no way to build one without the address check of card P-12.
 /// </summary>
-internal sealed class HttpSink(IOutboundSecretProvider secrets, TimeProvider timeProvider, HttpMessageHandler handler) : IDestinationSink, IDisposable
+internal sealed class HttpSink(IOutboundSecretProvider secrets, TimeProvider timeProvider, DestinationConnector connector, ServerTrust trust)
+    : IDestinationSink, IDisposable
 {
     /// <summary>The code recorded when no connection was made, or it broke before a response.</summary>
     public const string ConnectFailedErrorCode = "connect_failed";
@@ -19,20 +22,28 @@ internal sealed class HttpSink(IOutboundSecretProvider secrets, TimeProvider tim
     /// <summary>The code recorded when the TLS handshake failed, for example for a certificate that is not trusted.</summary>
     public const string TlsFailedErrorCode = "tls_failed";
 
+    /// <summary>The code recorded when the destination resolves to an address HookR may not connect to.</summary>
+    public const string BlockedAddressErrorCode = "blocked_address";
+
     private static readonly MediaTypeHeaderValue CloudEventsJson = new("application/cloudevents+json");
 
     // Not an HttpClient: its own timeout would compete with the dispatcher's, and it reads the body by default.
-    private readonly HttpMessageInvoker _http = new(handler, disposeHandler: true);
+    private readonly HttpMessageInvoker _http = new(CreateHandler(connector, trust), disposeHandler: true);
 
     /// <inheritdoc />
     public string Kind => HttpDestination.Kind;
 
     /// <summary>
     /// The connection settings every request uses: no redirect, cookie, or system proxy, and no part of a response body is
-    /// read, not even to keep the connection open.
+    /// read, not even to keep the connection open. Nothing connects except through <paramref name="connector"/>: a proxy or
+    /// a redirect would be a way around it.
     /// </summary>
-    public static SocketsHttpHandler CreateHandler() => new()
+    /// <param name="connector">Opens every connection, after the address check.</param>
+    /// <param name="trust">Which server certificates are accepted.</param>
+    internal static SocketsHttpHandler CreateHandler(DestinationConnector connector, ServerTrust trust) => new()
     {
+        ConnectCallback = connector.ConnectAsync,
+        SslOptions = { CertificateChainPolicy = trust.ChainPolicy },
         AllowAutoRedirect = false,
         UseCookies = false,
         UseProxy = false,
@@ -74,7 +85,9 @@ internal sealed class HttpSink(IOutboundSecretProvider secrets, TimeProvider tim
         catch (HttpRequestException exception)
         {
             return DeliveryAttemptResult.Failure(
-                exception.HttpRequestError == HttpRequestError.SecureConnectionError ? TlsFailedErrorCode : ConnectFailedErrorCode);
+                exception.InnerException is BlockedAddressException ? BlockedAddressErrorCode
+                : exception.HttpRequestError == HttpRequestError.SecureConnectionError ? TlsFailedErrorCode
+                : ConnectFailedErrorCode);
         }
     }
 
@@ -88,11 +101,27 @@ internal sealed class HttpSink(IOutboundSecretProvider secrets, TimeProvider tim
         var timestamp = timeProvider.GetUtcNow().ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
         var signed = (byte[])[.. Encoding.UTF8.GetBytes($"{message.IdempotencyKey}.{timestamp}."), .. body];
 
-        var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = new ByteArrayContent(body) };
+        var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new ByteArrayContent(body),
+
+            // Exactly 1.1: HTTP/3 runs over QUIC, which would not go through the connection hook.
+            Version = HttpVersion.Version11,
+            VersionPolicy = HttpVersionPolicy.RequestVersionExact,
+        };
         request.Content.Headers.ContentType = CloudEventsJson;
         request.Headers.Add("webhook-id", message.IdempotencyKey);
         request.Headers.Add("webhook-timestamp", timestamp);
         request.Headers.Add("webhook-signature", string.Join(' ', keys.Select(key => "v1," + Convert.ToBase64String(HMACSHA256.HashData(key.Span, signed)))));
         return request;
     }
+}
+
+/// <summary>
+/// Which server certificates the sink accepts: the operating system's trust, unless a test sets its own. Internal, so no
+/// setting can loosen it.
+/// </summary>
+internal sealed class ServerTrust
+{
+    public X509ChainPolicy? ChainPolicy { get; init; }
 }

@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using HookR.Core.Delivery;
 using HookR.Core.Envelope;
@@ -9,6 +8,7 @@ using HookR.Core.Routing;
 using HookR.Core.Verification;
 using HookR.Verifiers;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Shouldly;
 
@@ -29,14 +29,7 @@ public sealed class HttpSinkTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _server = await HttpsServer.StartAsync(Ct);
-        var handler = HttpSink.CreateHandler();
-        handler.SslOptions.CertificateChainPolicy = new X509ChainPolicy
-        {
-            TrustMode = X509ChainTrustMode.CustomRootTrust,
-            CustomTrustStore = { _server.Certificate },
-            RevocationMode = X509RevocationMode.NoCheck,
-        };
-        _sink = new HttpSink(_secrets, _clock, handler);
+        _sink = new HttpSink(_secrets, _clock, Listing($"localhost:{_server.Port}"), _server.Trust());
     }
 
     public async ValueTask DisposeAsync()
@@ -156,7 +149,7 @@ public sealed class HttpSinkTests : IAsyncLifetime
     [Fact]
     public async Task A_certificate_that_is_not_trusted_is_tls_failed_and_sends_nothing()
     {
-        using var strict = new HttpSink(_secrets, _clock, HttpSink.CreateHandler());
+        using var strict = new HttpSink(_secrets, _clock, Listing($"localhost:{_server.Port}"), new ServerTrust());
 
         (await strict.SendAsync(Message(_server.Url("/")), Ct)).ShouldBe(DeliveryAttemptResult.Failure("tls_failed"));
 
@@ -173,7 +166,8 @@ public sealed class HttpSinkTests : IAsyncLifetime
             freePort = ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
-        (await _sink.SendAsync(Message($"https://localhost:{freePort}/"), Ct)).ShouldBe(DeliveryAttemptResult.Failure("connect_failed"));
+        using var other = new HttpSink(_secrets, _clock, Listing($"localhost:{freePort}"), new ServerTrust());
+        (await other.SendAsync(Message($"https://localhost:{freePort}/"), Ct)).ShouldBe(DeliveryAttemptResult.Failure("connect_failed"));
 
         _server.Respond = context =>
         {
@@ -229,10 +223,21 @@ public sealed class HttpSinkTests : IAsyncLifetime
 
         _server.Requests.Count.ShouldBe(2);
         _server.Requests.ShouldAllBe(request => !request.Headers.ContainsKey("Cookie"));
-        using var handler = HttpSink.CreateHandler();
+        using var handler = HttpSink.CreateHandler(Listing(), new ServerTrust());
         handler.UseProxy.ShouldBeFalse();
         handler.AllowAutoRedirect.ShouldBeFalse();
         _sink.Kind.ShouldBe("http");
+    }
+
+    private static DestinationConnector Listing(params string[] pairs)
+    {
+        var options = new HttpDestinationOptions();
+        foreach (var pair in pairs)
+        {
+            options.AllowedDestinations.Add(pair);
+        }
+
+        return new DestinationConnector(Options.Create(options), new SystemHostAddresses(), new TcpDialer());
     }
 
     private static Func<HttpContext, Task> Answer(int status, params (string Name, string Value)[] headers) => context =>
