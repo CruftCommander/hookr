@@ -92,7 +92,7 @@ internal sealed class SubscriptionEndpoints(ISubscriptionStore store, Subscripti
     public async Task<IResult> DeleteAsync(Guid id, CancellationToken cancellationToken) =>
         await store.DeleteAsync(id, cancellationToken).ConfigureAwait(false) ? Results.NoContent() : NotFound();
 
-    private static IResult NotFound() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Subscription not found.");
+    internal static IResult NotFound() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Subscription not found.");
 
     private SubscriptionResponse Show(Subscription subscription) => new(
         subscription.Id,

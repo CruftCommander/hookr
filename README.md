@@ -147,6 +147,7 @@ HookR then sends each new event that matches, signed the [Standard Webhooks](htt
 
 - **Change:** `PATCH /api/v1/subscriptions/{id}` with only the fields to replace. `{"paused": true}` pauses, and `{"paused": false}` resumes.
 - **Read:** `GET /api/v1/subscriptions`, with `?source=` for one source, or `GET /api/v1/subscriptions/{id}`. These need `subscriptions:read`. A URL's path and query show as `***`, so send the whole URL when you change a destination.
+- **Test:** `POST /api/v1/subscriptions/{id}/test` sends one event of the type `hookr.test` at once, paused or not. The answer says whether the destination accepted it, or the error code. It needs `subscriptions:write`, and nothing is stored or retried.
 - **Delete:** `DELETE /api/v1/subscriptions/{id}`. It can't be undone, and the deliveries still waiting are cancelled.
 
 > [!WARNING]
@@ -154,7 +155,7 @@ HookR then sends each new event that matches, signed the [Standard Webhooks](htt
 
 ### Planned for v0.1.0
 
-- A test send for a subscription, and subscriptions from a configuration file.
+- Subscriptions from a configuration file.
 - Read APIs for events, delivery attempts, dead letters, and stats, described in OpenAPI 3.1.
 - More verifiers, including Twilio and SNS.
 - AWS CDK stack in C#, deployed on demand with one-command teardown.

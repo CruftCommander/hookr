@@ -124,13 +124,14 @@ public static class HookRAdminExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDestinationValidator, HandlerDestinationValidator>());
         services.TryAddScoped<SubscriptionRequestValidator>();
         services.TryAddScoped<SubscriptionEndpoints>();
+        services.TryAddScoped<SubscriptionTestEndpoint>();
         return services;
     }
 
     /// <summary>
     /// Maps the admin routes, all behind <see cref="AdminPolicy"/> and a scope each:
     /// <c>POST /api/v1/events/{id}/replay</c> and <c>POST /api/v1/dead-letters/requeue</c>, and the routes that list, read,
-    /// create, change, and delete subscriptions under <c>/api/v1/subscriptions</c>.
+    /// create, change, delete, and test subscriptions under <c>/api/v1/subscriptions</c>.
     /// </summary>
     public static RouteGroupBuilder MapHookRAdmin(this IEndpointRouteBuilder endpoints)
     {
@@ -150,6 +151,8 @@ public static class HookRAdminExtensions
             subscriptions.ChangeAsync(id, body, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsWrite));
         api.MapDelete("/subscriptions/{id:guid}", (Guid id, SubscriptionEndpoints subscriptions, CancellationToken cancellationToken) =>
             subscriptions.DeleteAsync(id, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsWrite));
+        api.MapPost("/subscriptions/{id:guid}/test", (Guid id, SubscriptionTestEndpoint test, CancellationToken cancellationToken) =>
+            test.SendAsync(id, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsWrite));
         return api;
     }
 }
