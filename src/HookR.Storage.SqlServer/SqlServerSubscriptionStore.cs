@@ -14,12 +14,42 @@ namespace HookR.Storage.SqlServer;
 public sealed class SqlServerSubscriptionStore(IDbContextFactory<HookRDbContext> contextFactory, ITenantDatabaseResolver tenantResolver)
     : ISubscriptionStore
 {
-    // {0} tenant, {1} subscription. The states come from the state machine, so a new cancellable state is included here.
+    // The states come from the state machine, so a new cancellable state is included here.
+    private static readonly string CancellableStates =
+        string.Join(", ", DeliveryStateMachine.SourcesOf(DeliveryState.Cancelled).Select(state => $"'{state}'"));
+
+    // {0} tenant, {1} subscription. A completion and the sweep hold no lock on the destination, so they can run beside
+    // this. Each finds its row by id, and locks the row and then the row's index entries. An update that found its rows
+    // through the index on the state would lock them the other way round and deadlock. So this reads that index on its own
+    // first (created_at is in it, as part of the clustered key), then looks up the ids, and the update goes by id too.
+    // The lookup reads without locks: events delivered to several destinations share a created_at, and waiting for another
+    // destination's row could deadlock with a claim. It relies only on columns that never change.
+    // A row that moves in the index during the first read can be missed, hence the loop. It ends, because the caller holds
+    // the destination, so no claim can lease a row again meanwhile.
     private static readonly string CancelDeliveriesSql = $$"""
-        UPDATE outbox_deliveries
-        SET state = '{{DeliveryState.Cancelled}}', claim_token = NEWID(), lease_expires_at = NULL, updated_at = CAST(SYSUTCDATETIME() AS datetimeoffset(6))
-        WHERE tenant_id = {0} AND subscription_id = {1}
-          AND state IN ({{string.Join(", ", DeliveryStateMachine.SourcesOf(DeliveryState.Cancelled).Select(state => $"'{state}'"))}})
+        DECLARE @times TABLE (created_at datetimeoffset(6) PRIMARY KEY);
+        DECLARE @ids TABLE (id uniqueidentifier PRIMARY KEY);
+        WHILE 1 = 1
+        BEGIN
+            DELETE FROM @times;
+            DELETE FROM @ids;
+            INSERT INTO @times (created_at)
+            SELECT DISTINCT created_at
+            FROM outbox_deliveries WITH (FORCESEEK (ix_outbox_deliveries_subscription_state (tenant_id, subscription_id)))
+            WHERE tenant_id = {0} AND subscription_id = {1} AND state IN ({{CancellableStates}});
+            IF @@ROWCOUNT = 0 BREAK;
+            INSERT INTO @ids (id)
+            SELECT DISTINCT o.id
+            FROM @times t
+            INNER LOOP JOIN outbox_deliveries o WITH (NOLOCK, FORCESEEK (ix_outbox_deliveries_created (tenant_id, created_at)))
+              ON o.tenant_id = {0} AND o.created_at = t.created_at
+            WHERE o.subscription_id = {1};
+            UPDATE o
+            SET state = '{{DeliveryState.Cancelled}}', claim_token = NEWID(), lease_expires_at = NULL, updated_at = CAST(SYSUTCDATETIME() AS datetimeoffset(6))
+            FROM @ids i
+            INNER LOOP JOIN outbox_deliveries o WITH (ROWLOCK, FORCESEEK (pk_outbox_deliveries (id))) ON o.id = i.id
+            WHERE o.tenant_id = {0} AND o.subscription_id = {1} AND o.state IN ({{CancellableStates}});
+        END;
         """;
 
     /// <inheritdoc />
