@@ -5,6 +5,7 @@ using System.Text.Json;
 using HookR.Core.Compliance;
 using HookR.Core.Dedup;
 using HookR.Core.Envelope;
+using HookR.Core.Routing;
 using HookR.Core.Storage;
 using HookR.Core.Verification;
 using Microsoft.AspNetCore.Http;
@@ -15,12 +16,13 @@ namespace HookR.AspNetCore;
 
 /// <summary>
 /// <c>POST /hooks/{source}</c> (plan, Request flow, steps 1-4): read the body once under the source's cap, verify it,
-/// answer a Slack URL check, refuse a body that holds a card number, otherwise store it as a CloudEvents envelope and
-/// return <c>202 Accepted</c>. An unknown source and a failed verification get the same empty <c>401</c>, so a caller
+/// answer a Slack URL check, refuse a body that holds a card number, otherwise store it as a CloudEvents envelope with
+/// one delivery for each matching subscription, and return <c>202 Accepted</c>. An unknown source and a failed verification get the same empty <c>401</c>, so a caller
 /// cannot tell which sources exist; every other error is RFC 9457 Problem Details.
 /// </summary>
 internal sealed class IngestEndpoint(
     SourceRegistry sources,
+    ISubscriptionReader subscriptions,
     IInboxStore inbox,
     ICardDataRejectionStore rejections,
     IngestMetrics metrics,
@@ -78,7 +80,13 @@ internal sealed class IngestEndpoint(
         }
 
         var inboxEvent = ToInboxEvent(source, request, context.Request.ContentType, receivedAt, bodySha256, keys);
-        var accepted = await inbox.AcceptAsync(inboxEvent, [], cancellationToken).ConfigureAwait(false);
+
+        // One indexed read per event, with no cache (ADR 0008, decision 3). If it fails, nothing is stored and the
+        // sender gets a 500, so it sends the event again.
+        var candidates = await subscriptions.ListAsync(source.Name, cancellationToken).ConfigureAwait(false);
+        var matches = SubscriptionMatcher.Match(
+            candidates, inboxEvent.Source, inboxEvent.Type, inboxEvent.DataContentType, inboxEvent.Extensions);
+        var accepted = await inbox.AcceptAsync(inboxEvent, matches, cancellationToken).ConfigureAwait(false);
         IngestLog.Stored(logger, accepted == AcceptResult.Accepted ? "accepted" : "duplicate", source.Name, inboxEvent.Id, correlationId);
         return Results.StatusCode(StatusCodes.Status202Accepted);
     }
