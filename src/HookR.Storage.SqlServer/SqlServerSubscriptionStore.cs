@@ -18,14 +18,15 @@ public sealed class SqlServerSubscriptionStore(IDbContextFactory<HookRDbContext>
     private static readonly string CancellableStates =
         string.Join(", ", DeliveryStateMachine.SourcesOf(DeliveryState.Cancelled).Select(state => $"'{state}'"));
 
-    // {0} tenant, {1} subscription. A completion and the sweep hold no lock on the destination, so they can run beside
-    // this. Each finds its row by id, and locks the row and then the row's index entries. An update that found its rows
-    // through the index on the state would lock them the other way round and deadlock. So this reads that index on its own
-    // first (created_at is in it, as part of the clustered key), then looks up the ids, and the update goes by id too.
-    // The lookup reads without locks: events delivered to several destinations share a created_at, and waiting for another
-    // destination's row could deadlock with a claim. It relies only on columns that never change.
-    // A row that moves in the index during the first read can be missed, hence the loop. It ends, because the caller holds
-    // the destination, so no claim can lease a row again meanwhile.
+    // {0} tenant, {1} subscription. The update must lock this subscription's rows and no others. A plain update by
+    // subscription can scan the tenant's rows, and so wait for one that a claim holds while that claim waits for this
+    // destination: a deadlock (seen in the checks of pull request 41). Nor may it find its rows through the index on the
+    // state and then lock them, because a completion and the sweep lock the row first and its index entries second. So:
+    // 1. Read created_at from that index alone, which holds it as part of the clustered key.
+    // 2. Look up the ids without locks, since rows of other destinations share a created_at. Neither ids nor owners change.
+    // 3. Update by id, and check the state again under the lock.
+    // A row that moves in the index during step 1 can be missed, hence the loop. It ends, because the caller holds the
+    // destination, so no claim can lease a row again meanwhile.
     private static readonly string CancelDeliveriesSql = $$"""
         DECLARE @times TABLE (created_at datetimeoffset(6) PRIMARY KEY);
         DECLARE @ids TABLE (id uniqueidentifier PRIMARY KEY);
