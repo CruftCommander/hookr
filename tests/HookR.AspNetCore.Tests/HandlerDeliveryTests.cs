@@ -117,7 +117,7 @@ public sealed class HandlerDeliveryTests(IngestFixture fixture) : IClassFixture<
         await CreateAsync(eventType, "audit", s => s with
         {
             MaxAttempts = 2,
-            Destination = new SubscriptionDestination("sqs", JsonSerializer.SerializeToElement(new { })),
+            Destination = new SubscriptionDestination("kafka", JsonSerializer.SerializeToElement(new { })),
         });
 
         (await PostSignedAsync(host, eventType)).ShouldBe(HttpStatusCode.Accepted);
@@ -127,6 +127,15 @@ public sealed class HandlerDeliveryTests(IngestFixture fixture) : IClassFixture<
         row.AttemptCount.ShouldBe(2);
         row.LastErrorCode.ShouldBe("no_sink");
         received.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void The_host_serves_handlers_HTTP_and_AWS_destinations()
+    {
+        var services = fixture.Factory.Services;
+
+        services.GetServices<IDestinationSink>().Select(sink => sink.Kind).ShouldBe(["handler", "http", "sns", "sqs"], ignoreOrder: true);
+        services.GetServices<IDestinationValidator>().Select(validator => validator.Kind).ShouldBe(["http", "sns", "sqs"], ignoreOrder: true);
     }
 
     [Fact]

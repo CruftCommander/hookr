@@ -2,6 +2,7 @@
 using HookR.AspNetCore;
 using HookR.Core.Delivery;
 using HookR.Core.Storage;
+using HookR.Sinks.Aws;
 using HookR.Sinks.Http;
 using HookR.Storage.Postgres;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +22,7 @@ builder.Services.AddHookRDispatcher(builder.Configuration);
 builder.Services.AddSingleton<IDeliverySink, DestinationRouter>();
 builder.Services.AddSingleton<DestinationSinkCatalog>();
 builder.Services.AddSingleton<IDestinationSink, HandlerSink>();
+builder.Services.AddHookRAwsSinks();
 builder.Services.AddHookROutboundSecrets(builder.Configuration);
 builder.Services.AddHookRHttpSink().Configure<IConfiguration>((options, configuration) =>
 {
