@@ -33,6 +33,9 @@ public sealed class DispatcherOptions
     /// <summary>How long the dispatcher waits after a claim that found nothing.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>How often rows that no claim will take are checked against their maximum age (card P-08).</summary>
+    public TimeSpan SweepInterval { get; set; } = TimeSpan.FromMinutes(1);
+
     /// <summary>Every problem with these settings, worded for an operator; empty when they are valid.</summary>
     public IReadOnlyList<string> Validate()
     {
@@ -47,7 +50,10 @@ public sealed class DispatcherOptions
             errors.Add($"{SectionName}:MaxConcurrencyPerDestination must be at least 1.");
         }
 
-        foreach (var (name, value) in new[] { (nameof(Lease), Lease), (nameof(AttemptTimeout), AttemptTimeout), (nameof(PollInterval), PollInterval) })
+        foreach (var (name, value) in new[]
+        {
+            (nameof(Lease), Lease), (nameof(AttemptTimeout), AttemptTimeout), (nameof(PollInterval), PollInterval), (nameof(SweepInterval), SweepInterval),
+        })
         {
             if (value <= TimeSpan.Zero)
             {
