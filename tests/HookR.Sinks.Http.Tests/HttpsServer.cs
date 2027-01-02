@@ -51,6 +51,17 @@ public sealed class HttpsServer : IAsyncDisposable
         return server;
     }
 
+    /// <summary>Trusts this server's certificate and nothing else.</summary>
+    internal ServerTrust Trust() => new()
+    {
+        ChainPolicy = new X509ChainPolicy
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            CustomTrustStore = { Certificate },
+            RevocationMode = X509RevocationMode.NoCheck,
+        },
+    };
+
     public string Url(string pathAndQuery) => $"https://localhost:{Port}{pathAndQuery}";
 
     public async ValueTask DisposeAsync()
