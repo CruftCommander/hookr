@@ -2,7 +2,7 @@
 
 HookR (Hook Relay) is a generic, resilient webhook ingestion service for .NET. It verifies provider signatures, deduplicates each event, and stores it as a CloudEvents 1.0 envelope. Then it delivers the event to each subscriber, over HTTPS, to AWS SQS or SNS, or to a handler in the same process, with retries and dead letters.
 
-> **Status:** in development, with no release yet. HookR receives, verifies, stores, and delivers webhooks today, and you set up each subscription through its admin API. See [Status](#status).
+> **Status:** in development, with no release yet. HookR receives, verifies, stores, and delivers webhooks today, and you set up each subscription through its admin API or in a file. See [Status](#status).
 
 ## Where HookR fits
 
@@ -147,15 +147,41 @@ HookR then sends each new event that matches, signed the [Standard Webhooks](htt
 
 - **Change:** `PATCH /api/v1/subscriptions/{id}` with only the fields to replace. `{"paused": true}` pauses, and `{"paused": false}` resumes.
 - **Read:** `GET /api/v1/subscriptions`, with `?source=` for one source, or `GET /api/v1/subscriptions/{id}`. These need `subscriptions:read`. A URL's path and query show as `***`, so send the whole URL when you change a destination.
-- **Test:** `POST /api/v1/subscriptions/{id}/test` sends one event of the type `hookr.test` at once, paused or not. The answer says whether the destination accepted it, or the error code. It needs `subscriptions:write`, and nothing is stored or retried.
+- **Test:** `POST /api/v1/subscriptions/{id}/test` sends one event of the type `hookr.test` at once, paused or not. The answer says whether the destination accepted it, or the error code. It needs `subscriptions:write`, and nothing is stored or retried. The event reaches the real destination: a queue gets a real message, and a handler runs its real code. Each can tell a test by its type.
 - **Delete:** `DELETE /api/v1/subscriptions/{id}`. It can't be undone, and the deliveries still waiting are cancelled.
 
 > [!WARNING]
 > Whoever holds `subscriptions:write` chooses where your events go: to any public HTTPS address, to the internal ones you allow, and to any SQS queue or SNS topic that HookR's AWS role can send to. Give the role `sqs:SendMessage`, `sqs:GetQueueUrl`, and `sns:Publish` on the exact queues and topics you use, never on `*`.
 
+### Keep subscriptions in a file
+
+Instead of the API, a JSON file can hold every subscription, so you can review each change and keep its history. Set `HookR:Subscriptions:File` to the file's path. A relative path starts at the folder the host runs from, its content root.
+
+```json
+{
+  "subscriptions": [
+    {
+      "id": "3f0c6a52-5d0e-4c3b-9a53-0c7c1f6f2b11",
+      "source": "github",
+      "eventTypePatterns": ["pull_request.*"],
+      "destination": {"kind": "http", "settings": {"url": "https://orders.example.com/hooks"}},
+      "signingSecretRefs": ["config:orders-2027"]
+    }
+  ]
+}
+```
+
+Each entry has an `id`, a GUID that you choose and then keep, and the fields in the table above, with the same checks and defaults. HookR reads the file once, at startup, before it delivers or accepts anything:
+
+- **A new or changed entry:** created or updated. An entry that matches what is stored is left alone.
+- **A problem in the file:** HookR doesn't start, no stored subscription changes, and the error names each problem.
+- **A subscription the file doesn't name:** paused, with a warning in the log. That includes the ones you created through the API. Its deliveries wait.
+- **An entry with `"deleted": true`:** deleted, which can't be undone and cancels the deliveries still waiting. Its `id` can't be used again.
+
+While the setting is there, the API still reads subscriptions and sends tests, but answers `409` to a request to create, change, or delete one. To pause a subscription, set `"paused": true` in the file and restart HookR.
+
 ### Planned for v0.1.0
 
-- Subscriptions from a configuration file.
 - Read APIs for events, delivery attempts, dead letters, and stats, described in OpenAPI 3.1.
 - More verifiers, including Twilio and SNS.
 - AWS CDK stack in C#, deployed on demand with one-command teardown.
