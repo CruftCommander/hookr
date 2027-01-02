@@ -135,7 +135,7 @@ public sealed class HandlerDeliveryTests(IngestFixture fixture) : IClassFixture<
         var services = fixture.Factory.Services;
 
         services.GetServices<IDestinationSink>().Select(sink => sink.Kind).ShouldBe(["handler", "http", "sns", "sqs"], ignoreOrder: true);
-        services.GetServices<IDestinationValidator>().Select(validator => validator.Kind).ShouldBe(["http", "sns", "sqs"], ignoreOrder: true);
+        services.GetServices<IDestinationValidator>().Select(validator => validator.Kind).ShouldBe(["handler", "http", "sns", "sqs"], ignoreOrder: true);
     }
 
     [Fact]
