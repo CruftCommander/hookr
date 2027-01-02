@@ -66,6 +66,30 @@ public sealed class HandlerSinkTests
         Should.NotThrow(() => services.AddHookRHandler<FirstHandler>("another"));
     }
 
+    [Theory]
+    [InlineData("""{"name":"first"}""", null)]
+    [InlineData("""{"name":"do-not-show-5d2f"}""", "name is not a handler that this host's code registers.")]
+    [InlineData("""{"name":"First"}""", "name is not a handler that this host's code registers.")]
+    [InlineData("""{"name":""}""", "name is not a handler that this host's code registers.")]
+    [InlineData("""{"name":1}""", "name is required, as text.")]
+    [InlineData("{}", "name is required, as text.")]
+    [InlineData("[]", "name is required, as text.")]
+    [InlineData("""{"name":"first","token":"do-not-show-5d2f"}""", "name is the only setting a handler destination has.")]
+    public async Task A_destination_is_valid_when_its_one_setting_names_a_registered_handler_and_otherwise_shows_nothing(string settings, string? problem)
+    {
+        await using var provider = new ServiceCollection().AddHookRHandler<FirstHandler>("first").BuildServiceProvider();
+        var validator = new HandlerDestinationValidator(provider.GetRequiredService<IServiceProviderIsKeyedService>());
+        var destination = Message(settings).Destination;
+        var subscription = new Subscription(
+            Guid.CreateVersion7(), "github", ["*"], new Dictionary<string, string>(), destination, [], 10, TimeSpan.FromHours(24), false, IngestFixture.Now, IngestFixture.Now);
+
+        (await validator.ValidateAsync(subscription, Ct)).ShouldBe(problem is null ? [] : [problem]);
+
+        var shown = validator.Mask(destination);
+        shown.Kind.ShouldBe("handler");
+        shown.Settings.GetRawText().ShouldBe(problem is null ? settings : """{"name":"***"}""");
+    }
+
     private static HandlerSink Sink(ServiceProvider provider) => new(provider.GetRequiredService<IServiceScopeFactory>());
 
     private static DestinationMessage Message(string settings)
