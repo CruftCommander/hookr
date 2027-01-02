@@ -75,11 +75,11 @@ public sealed class Dispatcher
 
     private async Task<(bool Recorded, DeliveryState State)> AttemptAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
     {
-        var policy = PolicyFor(delivery);
-        var pastMaxAge = RetrySchedule.IsPastMaxAge(policy, delivery.AgeFrom, _timeProvider.GetUtcNow());
+        // The subscription sets how many attempts and how long (card P-07); the delays between attempts are the same for all.
+        var pastMaxAge = RetrySchedule.IsPastMaxAge(delivery.MaxAge, delivery.AgeFrom, _timeProvider.GetUtcNow());
         var outcome = pastMaxAge
             ? new DeliveryOutcome(DeliveryState.DeadLettered, null, MaxAgeErrorCode)
-            : OutcomeOf(await AttemptOnceAsync(delivery, cancellationToken).ConfigureAwait(false), delivery.AttemptCount, policy);
+            : OutcomeOf(await AttemptOnceAsync(delivery, cancellationToken).ConfigureAwait(false), delivery);
 
         // Fenced: false means the lease was lost (expired, reclaimed, cancelled, or erased), and the result is dropped.
         var recorded = await _store.CompleteAsync(delivery.Id, delivery.ClaimToken!.Value, outcome, cancellationToken).ConfigureAwait(false);
@@ -114,18 +114,8 @@ public sealed class Dispatcher
         }
     }
 
-    // The subscription sets how many attempts and how long (card P-07); the delays between attempts are the same for all.
-    private RetryPolicy PolicyFor(OutboxDelivery delivery) => new()
-    {
-        BaseDelay = _options.Retry.BaseDelay,
-        Factor = _options.Retry.Factor,
-        MaxDelay = _options.Retry.MaxDelay,
-        MaxAttempts = delivery.MaxAttempts,
-        MaxAge = delivery.MaxAge,
-    };
-
-    // attemptCount already includes this attempt: the claim adds one before the attempt runs.
-    private DeliveryOutcome OutcomeOf(DeliveryAttemptResult result, int attemptCount, RetryPolicy policy)
+    // AttemptCount already includes this attempt: the claim adds one before the attempt runs.
+    private DeliveryOutcome OutcomeOf(DeliveryAttemptResult result, OutboxDelivery delivery)
     {
         if (result.Succeeded)
         {
@@ -133,14 +123,14 @@ public sealed class Dispatcher
         }
 
         var errorCode = result.ErrorCode ?? SinkErrorCode;
-        if (attemptCount >= policy.MaxAttempts)
+        if (delivery.AttemptCount >= delivery.MaxAttempts)
         {
             return new DeliveryOutcome(DeliveryState.DeadLettered, null, errorCode);
         }
 
         var delay = result.RetryAfter is { } requested
-            ? RetrySchedule.Cap(policy, requested)
-            : RetrySchedule.Backoff(policy, attemptCount, _random);
+            ? RetrySchedule.Cap(_options.Retry, requested)
+            : RetrySchedule.Backoff(_options.Retry, delivery.AttemptCount, _random);
         return new DeliveryOutcome(DeliveryState.Retrying, delay, errorCode);
     }
 }

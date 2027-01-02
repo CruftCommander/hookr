@@ -151,7 +151,7 @@ public abstract partial class StorageContractTests
             Lease = LongLease,
             AttemptTimeout = TimeSpan.FromSeconds(30),
             MaxConcurrencyPerDestination = 2,
-            Retry = new RetryPolicy { BaseDelay = TimeSpan.FromMilliseconds(20), MaxDelay = TimeSpan.FromMilliseconds(50), MaxAttempts = 1000 },
+            Retry = new RetryPolicy { BaseDelay = TimeSpan.FromMilliseconds(20), MaxDelay = TimeSpan.FromMilliseconds(50) },
             Circuit = new CircuitOptions { FailureThreshold = 2, OpenDuration = TimeSpan.FromMilliseconds(100), ReleaseJitter = TimeSpan.FromMilliseconds(50) },
         };
         var dispatchers = Enumerable.Range(0, 3).Select(_ => new Dispatcher(CreateOutboxStore(tenant), sink, options, TimeProvider.System)).ToArray();

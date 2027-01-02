@@ -98,13 +98,12 @@ public sealed class RetryScheduleTests
     [Fact]
     public void A_row_is_past_maximum_age_one_second_after_it_and_not_one_second_before()
     {
-        var policy = new RetryPolicy();
-        var created = Now - policy.MaxAge;
+        var maxAge = TimeSpan.FromHours(24);
+        var created = Now - maxAge;
 
-        RetrySchedule.IsPastMaxAge(policy, created.AddSeconds(-1), Now).ShouldBeTrue();
-        RetrySchedule.IsPastMaxAge(policy, created, Now).ShouldBeFalse();
-        RetrySchedule.IsPastMaxAge(policy, created.AddSeconds(1), Now).ShouldBeFalse();
-        Should.Throw<ArgumentNullException>(() => RetrySchedule.IsPastMaxAge(null!, Now, Now));
+        RetrySchedule.IsPastMaxAge(maxAge, created.AddSeconds(-1), Now).ShouldBeTrue();
+        RetrySchedule.IsPastMaxAge(maxAge, created, Now).ShouldBeFalse();
+        RetrySchedule.IsPastMaxAge(maxAge, created.AddSeconds(1), Now).ShouldBeFalse();
     }
 
     [Fact]
@@ -116,15 +115,11 @@ public sealed class RetryScheduleTests
             BaseDelay = TimeSpan.Zero,
             Factor = 0.5,
             MaxDelay = TimeSpan.FromSeconds(-1),
-            MaxAttempts = 0,
-            MaxAge = TimeSpan.Zero,
         }.Validate("R").ShouldBe(
         [
             "R:BaseDelay must be greater than zero.",
             "R:Factor must be a finite number of at least 1.",
             "R:MaxDelay must be at least BaseDelay.",
-            "R:MaxAttempts must be at least 1.",
-            "R:MaxAge must be greater than zero.",
         ]);
         new RetryPolicy { Factor = double.NaN }.Validate("R").ShouldHaveSingleItem().ShouldStartWith("R:Factor");
         new RetryPolicy { Factor = double.PositiveInfinity }.Validate("R").ShouldHaveSingleItem().ShouldStartWith("R:Factor");
