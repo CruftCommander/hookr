@@ -100,6 +100,9 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
     protected override IOutboxStore CreateOutboxStore(string tenantId) =>
         new PostgresOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
+    protected override IDeliveryContentReader CreateContentReader(string tenantId) =>
+        new PostgresDeliveryContentReader(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
     protected override ISubscriptionStore CreateSubscriptionStore(string tenantId) =>
         new PostgresSubscriptionStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 

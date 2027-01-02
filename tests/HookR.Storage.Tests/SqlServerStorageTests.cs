@@ -99,6 +99,9 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
     protected override IOutboxStore CreateOutboxStore(string tenantId) =>
         new SqlServerOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
+    protected override IDeliveryContentReader CreateContentReader(string tenantId) =>
+        new SqlServerDeliveryContentReader(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
     protected override ISubscriptionStore CreateSubscriptionStore(string tenantId) =>
         new SqlServerSubscriptionStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 

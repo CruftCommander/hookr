@@ -85,7 +85,12 @@ public sealed class IngestFixture : IAsyncLifetime
         Captured = Factory.Services.GetRequiredService<CapturingInboxStore>();
     }
 
-    public WebApplicationFactory<Program> Create(IDictionary<string, string?> settings, Action<IServiceCollection>? configure = null) =>
+    /// <summary>
+    /// A host on these settings. The dispatcher is left out unless <paramref name="runDispatcher"/> is true, so no host
+    /// attempts the deliveries that another test's host wrote to the same database.
+    /// </summary>
+    public WebApplicationFactory<Program> Create(
+        IDictionary<string, string?> settings, Action<IServiceCollection>? configure = null, bool runDispatcher = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
@@ -96,6 +101,10 @@ public sealed class IngestFixture : IAsyncLifetime
                 services.AddSingleton<VerifierProvider>(Spy);
                 services.AddSingleton<ILoggerProvider>(Logs);
                 configure?.Invoke(services);
+                if (!runDispatcher)
+                {
+                    services.Remove(services.Single(service => service.ImplementationType == typeof(DispatcherService)));
+                }
             });
         });
 

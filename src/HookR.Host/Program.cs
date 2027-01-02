@@ -1,13 +1,24 @@
 // HookR's container: the composition root and nothing else (CLAUDE.md, Architecture boundaries).
 using HookR.AspNetCore;
+using HookR.Core.Delivery;
 using HookR.Core.Storage;
 using HookR.Storage.Postgres;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// The dispatcher polls every second, and EF Core logs each statement at Information; a failed one still logs as an error.
+builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
+
 builder.Services.AddHookRIngest(builder.Configuration);
 builder.Services.AddHookRAdmin(); // TODO(M5): the admin routes deny everyone until OIDC bearer auth lands
+
+// Delivery. Each destination kind this host serves adds one IDestinationSink; in-process handlers add themselves by
+// name with AddHookRHandler.
+builder.Services.AddHookRDispatcher(builder.Configuration);
+builder.Services.AddSingleton<IDeliverySink, DestinationRouter>();
+builder.Services.AddSingleton<DestinationSinkCatalog>();
+builder.Services.AddSingleton<IDestinationSink, HandlerSink>();
 
 // Storage. The connection string is read when the first context is created, so a test host can supply it; it must
 // name the hookr_app role (ADR 0004). Supply it from the environment (ConnectionStrings__HookR), never a committed file.
@@ -17,6 +28,8 @@ builder.Services.AddDbContextFactory<HookRDbContext>((services, options) =>
 builder.Services.AddSingleton<ITenantDatabaseResolver>(services => new SingleTenantDatabaseResolver(
     new TenantDatabase(services.GetRequiredService<IConfiguration>()["HookR:TenantId"] ?? "default", "HookR")));
 builder.Services.AddSingleton<IInboxStore, PostgresInboxStore>();
+builder.Services.AddSingleton<IOutboxStore, PostgresOutboxStore>();
+builder.Services.AddSingleton<IDeliveryContentReader, PostgresDeliveryContentReader>();
 builder.Services.AddSingleton<ISubscriptionReader, PostgresSubscriptionStore>();
 builder.Services.AddSingleton<ICardDataRejectionStore, PostgresCardDataRejectionStore>();
 builder.Services.AddSingleton<IDeliveryRecoveryStore, PostgresDeliveryRecoveryStore>();
