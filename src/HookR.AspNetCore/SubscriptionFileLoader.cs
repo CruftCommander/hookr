@@ -71,7 +71,7 @@ internal sealed partial class SubscriptionFileLoader(
         {
             var errors = await validator.ValidateAsync(subscription, change: null, cancellationToken).ConfigureAwait(false);
             problems.AddRange(errors.SelectMany(error => error.Value.Select(message => $"Subscription {subscription.Id}, {error.Key}: {message}")));
-            changes.Add(subscription);
+            changes.Add(validator.WithDestinationKey(subscription));
         }
 
         ThrowIfAny(problems);

@@ -278,6 +278,6 @@ public sealed class OutboundSecretTests
         }
 
         public Task<DestinationHealth> ReportOutcomeAsync(CircuitReport report, CircuitOptions options, Random random, CancellationToken cancellationToken) =>
-            Task.FromResult(DestinationHealth.New(DestinationCircuit.KeyFor(report.SubscriptionId), DateTimeOffset.MaxValue));
+            Task.FromResult(DestinationHealth.New(report.DestinationKey, DateTimeOffset.MaxValue));
     }
 }

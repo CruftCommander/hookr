@@ -9,7 +9,7 @@ namespace HookR.Storage.Tests;
 public abstract partial class StorageContractTests
 {
     /// <summary>A destination's leased rows, read past row-level security.</summary>
-    protected abstract Task<int> CountLeasedAsync(string tenantId, Guid subscriptionId);
+    protected abstract Task<int> CountLeasedAsync(string tenantId, params Guid[] subscriptionIds);
 
     /// <summary>Locks a destination's health row from another connection until the result is disposed.</summary>
     protected abstract Task<IAsyncDisposable> HoldDestinationLockAsync(string tenantId, string destinationKey);
@@ -36,11 +36,19 @@ public abstract partial class StorageContractTests
         }
     }
 
-    [Fact]
-    public async Task Three_dispatchers_against_a_cap_of_two_never_hold_more_than_two_leases_for_one_destination()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Three_dispatchers_against_a_cap_of_two_never_hold_more_than_two_leases_for_one_destination(int subscriptionCount)
     {
         var tenant = NewTenant();
-        var (subscription, eventIds) = await SeedDestinationAsync(tenant, 100);
+        var seeded = new List<(Guid Subscription, IReadOnlyList<Guid> EventIds)>();
+        for (var i = 0; i < subscriptionCount; i++)
+        {
+            seeded.Add(await SeedSharedAsync(tenant, Orders, 100 / subscriptionCount));
+        }
+
+        var subscriptions = seeded.Select(s => s.Subscription).ToArray();
         var sink = new SlowSink();
         var options = new DispatcherOptions { BatchSize = 10, Lease = LongLease, AttemptTimeout = TimeSpan.FromSeconds(30), MaxConcurrencyPerDestination = 2 };
         var dispatchers = Enumerable.Range(0, 3).Select(_ => new Dispatcher(CreateOutboxStore(tenant), sink, options, TimeProvider.System)).ToArray();
@@ -52,7 +60,7 @@ public abstract partial class StorageContractTests
         {
             while (sink.Delivered.Count < 100 && !done.IsCancellationRequested)
             {
-                samples.Add(await CountLeasedAsync(tenant, subscription));
+                samples.Add(await CountLeasedAsync(tenant, subscriptions));
                 await Task.Delay(2, CancellationToken.None);
             }
         }, Ct);
@@ -79,7 +87,7 @@ public abstract partial class StorageContractTests
         samples.Count.ShouldBeGreaterThan(10, "the leases were sampled throughout the run");
         samples.Max().ShouldBeLessThanOrEqualTo(2);
         claimsPerDispatcher.Sum().ShouldBe(100);
-        (await ReadRowsAsync(tenant, eventIds)).ShouldAllBe(r => r.State == DeliveryState.Delivered && r.AttemptCount == 1);
+        (await ReadRowsAsync(tenant, seeded.SelectMany(s => s.EventIds))).ShouldAllBe(r => r.State == DeliveryState.Delivered && r.AttemptCount == 1);
     }
 
     [Fact]

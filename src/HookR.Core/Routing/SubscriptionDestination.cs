@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace HookR.Core.Routing;
 
@@ -15,4 +16,10 @@ namespace HookR.Core.Routing;
 /// The kind's settings, a JSON object. Pass an element that owns its data (<see cref="JsonElement.Clone"/>), because one
 /// read from a <see cref="JsonDocument"/> stops working when the document is disposed.
 /// </param>
-public sealed record SubscriptionDestination(string Kind, JsonElement Settings);
+/// <param name="Key">
+/// What identifies the destination, from <see cref="Delivery.IDestinationValidator.KeyFor"/> (card P-16). Subscriptions
+/// with one key share a circuit and a concurrency cap. Null when nothing filled it in: the subscription then has its own.
+/// It is here and not beside the destination, so a changed destination never keeps the old one's key. It is never written
+/// to JSON, because it can hold the path of a URL, which the admin API masks.
+/// </param>
+public sealed record SubscriptionDestination(string Kind, JsonElement Settings, [property: JsonIgnore] string? Key = null);

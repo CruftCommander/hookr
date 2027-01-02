@@ -60,6 +60,18 @@ internal sealed class SubscriptionRequestValidator(
     /// <summary>The validator for a kind that this host can both check and send to; null when it can't do one of them.</summary>
     private IDestinationValidator? ValidatorFor(string kind) => sinks.Find(kind) is null ? null : _validators.GetValueOrDefault(kind);
 
+    /// <summary>
+    /// The subscription with its destination's key filled in (card P-16), ready to save. When this host can't read the
+    /// destination, which can only be one that is already stored, the key stays as it is.
+    /// </summary>
+    public Subscription WithDestinationKey(Subscription subscription) => subscription with
+    {
+        Destination = subscription.Destination with
+        {
+            Key = ValidatorFor(subscription.Destination.Kind)?.KeyFor(subscription.Destination) ?? subscription.Destination.Key,
+        },
+    };
+
     /// <summary>Reads the body. An unknown field is refused, so a misspelled one can't be ignored in silence.</summary>
     /// <returns>The request, or the problems when the body isn't one.</returns>
     public static (SubscriptionRequest? Request, Dictionary<string, string[]> Errors) Read(JsonElement body)

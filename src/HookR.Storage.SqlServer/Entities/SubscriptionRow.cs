@@ -51,9 +51,7 @@ internal sealed class SubscriptionRow
         EventTypePatterns = JsonSerializer.Serialize(subscription.EventTypePatterns),
         AttributeFilter = subscription.AttributeFilter.Count == 0 ? null : JsonSerializer.Serialize(subscription.AttributeFilter),
         Destination = JsonSerializer.Serialize(new StoredDestination(subscription.Destination.Kind, subscription.Destination.Settings)),
-
-        // Each subscription is its own destination until subscriptions share them (ADR 0008, open question 1).
-        DestinationKey = DestinationCircuit.KeyFor(subscription.Id),
+        DestinationKey = DestinationCircuit.KeyFor(subscription),
         MaxAttempts = subscription.MaxAttempts,
         MaxAge = subscription.MaxAge,
         Paused = subscription.Paused,
@@ -70,7 +68,7 @@ internal sealed class SubscriptionRow
             Source,
             JsonSerializer.Deserialize<string[]>(EventTypePatterns)!,
             AttributeFilter is null ? new Dictionary<string, string>() : JsonSerializer.Deserialize<Dictionary<string, string>>(AttributeFilter)!,
-            new SubscriptionDestination(destination.Kind, destination.Settings),
+            new SubscriptionDestination(destination.Kind, destination.Settings, DestinationKey),
             SigningSecretRefs is null ? [] : JsonSerializer.Deserialize<string[]>(SigningSecretRefs)!,
             MaxAttempts,
             MaxAge,

@@ -83,6 +83,21 @@ public sealed class HttpDestinationValidatorTests
         Should.Throw<ArgumentNullException>(() => _validator.Mask(null!));
     }
 
+    [Theory]
+    [InlineData("https://example.com/hooks/orders?token=hidden-part", "https://example.com/hooks/orders")]
+    [InlineData("https://EXAMPLE.com:443/hooks/orders", "https://example.com/hooks/orders")]
+    [InlineData("https://example.com:8443/hooks/orders", "https://example.com:8443/hooks/orders")]
+    [InlineData("https://example.com/hooks/Orders", "https://example.com/hooks/Orders")]
+    [InlineData("https://example.com", "https://example.com/")]
+    [InlineData("https://m\u00fcnchen.example/\u00fc%2Fa", "https://xn--mnchen-3ya.example/%C3%BC%2Fa")]
+    [InlineData("https://[2001:DB8::1]:8443/in", "https://[2001:db8::1]:8443/in")]
+    [InlineData("http://example.com/hooks", null)]
+    public void The_key_is_the_scheme_host_port_and_path_and_never_the_query(string url, string? expected)
+    {
+        _validator.KeyFor(new SubscriptionDestination("http", JsonSerializer.SerializeToElement(new { url }))).ShouldBe(expected);
+        Should.Throw<ArgumentNullException>(() => _validator.KeyFor(null!));
+    }
+
     private Task<IReadOnlyList<string>> ProblemsAsync(object settings, params string[] references) =>
         _validator.ValidateAsync(New(settings, references.Length == 0 ? ["config:orders"] : references), Ct);
 

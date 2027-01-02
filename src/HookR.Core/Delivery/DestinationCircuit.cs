@@ -1,3 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
+using HookR.Core.Routing;
+
 namespace HookR.Core.Delivery;
 
 /// <summary>Where a destination's circuit stands.</summary>
@@ -80,11 +84,22 @@ public sealed class CircuitOptions
 /// </summary>
 public static class DestinationCircuit
 {
+    /// <summary>The longest key the <c>destination_key</c> columns hold.</summary>
+    public const int MaxKeyLength = 500;
+
     /// <summary>
-    /// The destination key of a subscription's deliveries: in M4 each subscription is its own destination, keyed by
-    /// its id in lowercase hyphenated form (the form PostgreSQL's <c>uuid::text</c> produces). M5 switches the key to
-    /// the subscription's destination (ADR 0003, open question 3) with no schema change.
+    /// The destination key to store for a subscription (card P-16): the key of its destination, so that subscriptions to
+    /// one destination share its circuit and its cap, or else a key of its own. A key too long for the column is replaced
+    /// by its SHA-256, which still tells two destinations apart.
     /// </summary>
+    public static string KeyFor(Subscription subscription)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+        var key = subscription.Destination.Key ?? KeyFor(subscription.Id);
+        return key.Length <= MaxKeyLength ? key : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    }
+
+    /// <summary>The key of a subscription that shares its destination with no other: its id.</summary>
     public static string KeyFor(Guid subscriptionId) => subscriptionId.ToString("D");
 
     /// <summary>

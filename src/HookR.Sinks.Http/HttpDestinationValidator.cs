@@ -52,6 +52,18 @@ internal sealed class HttpDestinationValidator(DestinationConnector connector) :
         return new SubscriptionDestination(destination.Kind, JsonSerializer.SerializeToElement(new Dictionary<string, string> { [HttpDestination.UrlSetting] = masked }));
     }
 
+    /// <summary>
+    /// The scheme, the host, the port when it isn't 443, and the path. The query is left out, because it can hold a token.
+    /// </summary>
+    /// <param name="destination">A destination of this kind.</param>
+    public string? KeyFor(SubscriptionDestination destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return HttpDestination.Read(destination.Settings, out var url) is null
+            ? new UriBuilder(url!.Scheme, url.IdnHost, url.IsDefaultPort ? -1 : url.Port, url.AbsolutePath).Uri.AbsoluteUri
+            : null;
+    }
+
     // Neither message says what the name resolved to, which would let a caller map the network.
     private async Task<string?> AddressProblemAsync(Uri url, CancellationToken cancellationToken)
     {
