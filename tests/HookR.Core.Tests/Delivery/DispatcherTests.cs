@@ -16,6 +16,11 @@ public sealed class DispatcherTests
 
     private static readonly DateTimeOffset Now = new(2026, 12, 15, 2, 0, 0, TimeSpan.Zero);
 
+    // The subscription's limits. They differ from the dispatcher options' defaults, which must not be used (card P-07).
+    private const int MaxAttempts = 4;
+
+    private static readonly TimeSpan MaxAge = TimeSpan.FromHours(6);
+
     private readonly FakeTimeProvider _clock = new(Now);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -152,9 +157,9 @@ public sealed class DispatcherTests
     }
 
     [Fact]
-    public async Task After_the_configured_attempts_the_row_dead_letters_with_its_last_error()
+    public async Task After_the_subscriptions_attempts_the_row_dead_letters_with_its_last_error()
     {
-        var store = new FakeStore(Claimed(attemptCount: Options.Retry.MaxAttempts));
+        var store = new FakeStore(Claimed(attemptCount: MaxAttempts));
 
         var summary = await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_500"))), Options, _clock)
             .RunOnceAsync(Ct);
@@ -166,7 +171,7 @@ public sealed class DispatcherTests
     [Fact]
     public async Task One_attempt_before_the_limit_still_retries()
     {
-        var store = new FakeStore(Claimed(attemptCount: Options.Retry.MaxAttempts - 1));
+        var store = new FakeStore(Claimed(attemptCount: MaxAttempts - 1));
 
         await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_500"))), Options, _clock).RunOnceAsync(Ct);
 
@@ -176,7 +181,7 @@ public sealed class DispatcherTests
     [Fact]
     public async Task A_row_at_maximum_age_plus_one_second_dead_letters_without_an_attempt()
     {
-        var store = new FakeStore(Claimed(createdAt: Now - Options.Retry.MaxAge - TimeSpan.FromSeconds(1)));
+        var store = new FakeStore(Claimed(createdAt: Now - MaxAge - TimeSpan.FromSeconds(1)));
         var sink = new Sink(_ => throw new InvalidOperationException("must not be called"));
 
         await new Dispatcher(store, sink, Options, _clock).RunOnceAsync(Ct);
@@ -187,7 +192,7 @@ public sealed class DispatcherTests
     [Fact]
     public async Task A_row_at_maximum_age_minus_one_second_is_attempted_and_retries()
     {
-        var store = new FakeStore(Claimed(createdAt: Now - Options.Retry.MaxAge + TimeSpan.FromSeconds(1)));
+        var store = new FakeStore(Claimed(createdAt: Now - MaxAge + TimeSpan.FromSeconds(1)));
 
         await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock).RunOnceAsync(Ct);
 
@@ -195,10 +200,29 @@ public sealed class DispatcherTests
     }
 
     [Fact]
+    public async Task Each_row_in_a_batch_is_held_to_its_own_subscriptions_limits()
+    {
+        var lastAttempt = Claimed(attemptCount: 2) with { MaxAttempts = 2 };
+        var moreAttempts = Claimed(attemptCount: 2) with { MaxAttempts = 3 };
+        var tooOld = Claimed(createdAt: Now.AddHours(-2)) with { MaxAge = TimeSpan.FromHours(1) };
+        var youngEnough = Claimed(createdAt: Now.AddHours(-2)) with { MaxAge = TimeSpan.FromDays(7) };
+        var store = new FakeStore(lastAttempt, moreAttempts, tooOld, youngEnough);
+
+        await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_500"))), Options, _clock).RunOnceAsync(Ct);
+
+        OutcomeOf(lastAttempt).ShouldBe(new DeliveryOutcome(DeliveryState.DeadLettered, null, "http_500"));
+        OutcomeOf(moreAttempts).State.ShouldBe(DeliveryState.Retrying);
+        OutcomeOf(tooOld).ShouldBe(new DeliveryOutcome(DeliveryState.DeadLettered, null, Dispatcher.MaxAgeErrorCode));
+        OutcomeOf(youngEnough).State.ShouldBe(DeliveryState.Retrying);
+
+        DeliveryOutcome OutcomeOf(OutboxDelivery delivery) => store.Completed.Single(c => c.Id == delivery.Id).Outcome;
+    }
+
+    [Fact]
     public async Task A_requeued_row_counts_its_maximum_age_from_the_requeue_not_its_creation()
     {
-        var fresh = Claimed(createdAt: Now.AddDays(-3)) with { RequeuedAt = Now - Options.Retry.MaxAge + TimeSpan.FromSeconds(1) };
-        var stale = Claimed(createdAt: Now.AddDays(-3)) with { RequeuedAt = Now - Options.Retry.MaxAge - TimeSpan.FromSeconds(1) };
+        var fresh = Claimed(createdAt: Now.AddDays(-3)) with { RequeuedAt = Now - MaxAge + TimeSpan.FromSeconds(1) };
+        var stale = Claimed(createdAt: Now.AddDays(-3)) with { RequeuedAt = Now - MaxAge - TimeSpan.FromSeconds(1) };
         var store = new FakeStore(fresh, stale);
 
         await new Dispatcher(store, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock).RunOnceAsync(Ct);
@@ -253,7 +277,7 @@ public sealed class DispatcherTests
         var lost = new FakeStore(Claimed()) { CompleteResult = false };
         await new Dispatcher(lost, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Failure("http_503"))), Options, _clock).RunOnceAsync(Ct);
 
-        var expired = new FakeStore(Claimed(createdAt: Now - Options.Retry.MaxAge - TimeSpan.FromSeconds(1)));
+        var expired = new FakeStore(Claimed(createdAt: Now - MaxAge - TimeSpan.FromSeconds(1)));
         await new Dispatcher(expired, new Sink(_ => Task.FromResult(DeliveryAttemptResult.Success)), Options, _clock).RunOnceAsync(Ct);
 
         lost.Reports.ShouldBeEmpty();
@@ -270,7 +294,11 @@ public sealed class DispatcherTests
 
     private static OutboxDelivery Claimed(int attemptCount = 1, DateTimeOffset? createdAt = null) => new(
         Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), DeliveryState.Leased, attemptCount,
-        Now, Now.AddMinutes(2), Guid.NewGuid(), "key", null, createdAt ?? Now, null);
+        Now, Now.AddMinutes(2), Guid.NewGuid(), "key", null, createdAt ?? Now, null)
+    {
+        MaxAttempts = MaxAttempts,
+        MaxAge = MaxAge,
+    };
 
     private sealed class Sink(Func<CancellationToken, Task<DeliveryAttemptResult>> attempt) : IDeliverySink
     {

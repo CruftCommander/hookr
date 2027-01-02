@@ -15,7 +15,8 @@ namespace HookR.Storage.SqlServer;
 /// lease and a new claim token from the database clock. Completion is fenced: it changes the row only while the
 /// caller's claim token is still the row's and its lease has not expired. Each destination's circuit breaker (card
 /// M4-04) lives in <c>destination_health</c>: the claim skips destinations whose circuit is not closed and takes at
-/// most one probe per recovering destination, and each recorded outcome updates the circuit under a row lock.
+/// most one probe per recovering destination, skips paused and deleted subscriptions (card P-07), and each recorded
+/// outcome updates the circuit under a row lock.
 /// </summary>
 public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> contextFactory, ITenantDatabaseResolver tenantResolver)
     : IOutboxStore
@@ -40,19 +41,20 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
             claim_token = NEWID(),
             attempt_count = o.attempt_count + 1,
             updated_at = @now
-        OUTPUT {string.Join(", ", Columns.Split(", ").Select(column => "inserted." + column))}, due.generation, inserted.requeued_at
+        OUTPUT {string.Join(", ", Columns.Split(", ").Select(column => "inserted." + column))}, due.generation, inserted.requeued_at, due.max_attempts, due.max_age
         FROM @due due
         INNER LOOP JOIN outbox_deliveries o WITH (READPAST, ROWLOCK) ON o.id = due.id
         WHERE o.tenant_id = @tenant AND {DueCondition};
         """;
 
-    // Destinations with due rows and no open or half-open circuit, earliest due first. Read without update locks: each
-    // is then locked and checked on its own (the bulkhead, card M4-05). A health row is read without READPAST, since
-    // skipping a locked one would make an open circuit look closed.
+    // Destinations with due rows, an active subscription, and no open or half-open circuit, earliest due first. Read
+    // without update locks: each is then locked and checked on its own (the bulkhead, card M4-05). A health row is read
+    // without READPAST, since skipping a locked one would make an open circuit look closed.
     private static readonly string CandidatesSql = $"""
         DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
         SELECT TOP (@destinations) o.subscription_id
         FROM outbox_deliveries o WITH (READPAST)
+        {OutboxSql.ActiveSubscription}
         OUTER APPLY (
             SELECT hh.circuit_state
             FROM destination_health hh WITH (FORCESEEK)
@@ -86,21 +88,22 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         WHERE tenant_id = @tenant AND subscription_id = @subscription AND state = 'Leased' AND lease_expires_at > SYSDATETIMEOFFSET();
         """;
 
-    // Circuits that may be waiting for a probe and have a due row. Read twice: without update locks at the start of a
-    // claim, to keep their slots back, and with UPDLOCK, READPAST at the end, to take them. READPAST makes taking a
-    // probe a conditional update that never waits: a dispatcher that cannot lock the row does not see it, and one that
-    // locks it after another took the probe sees a half-open circuit with a live probe lease, which
-    // DestinationCircuit.CanTakeProbe rejects.
+    // Circuits that may be waiting for a probe and have a due row of an active subscription. Read twice: without update
+    // locks at the start of a claim, to keep their slots back, and with UPDLOCK, READPAST at the end, to take them.
+    // READPAST makes taking a probe a conditional update that never waits: a dispatcher that cannot lock the row does
+    // not see it, and one that locks it after another took the probe sees a half-open circuit with a live probe lease,
+    // which DestinationCircuit.CanTakeProbe rejects.
     private static readonly string UnlockedProbeCandidatesSql = ProbeCandidates("READPAST");
 
     private static readonly string ProbeCandidatesSql = ProbeCandidates("UPDLOCK, READPAST, ROWLOCK");
 
     private static readonly string DestinationClaimSql = $"""
         DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
-        DECLARE @due TABLE (id uniqueidentifier PRIMARY KEY, generation bigint NOT NULL);
-        INSERT INTO @due (id, generation)
-        SELECT TOP (@max) o.id, @generation
+        DECLARE @due TABLE (id uniqueidentifier PRIMARY KEY, generation bigint NOT NULL, max_attempts int NOT NULL, max_age bigint NOT NULL);
+        INSERT INTO @due (id, generation, max_attempts, max_age)
+        SELECT TOP (@max) o.id, @generation, s.max_attempts, s.max_age
         FROM outbox_deliveries o WITH (READPAST)
+        {OutboxSql.ActiveSubscription}
         WHERE o.tenant_id = @tenant AND o.subscription_id = @subscription AND {DueCondition}
         ORDER BY o.next_attempt_at, o.id;
         {ClaimUpdate}
@@ -171,7 +174,7 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         FROM destination_health h WITH ({healthHints})
         WHERE h.tenant_id = @tenant
           AND h.circuit_state <> '{CircuitState.Closed}'
-          AND EXISTS (SELECT 1 FROM outbox_deliveries o WITH (READPAST)
+          AND EXISTS (SELECT 1 FROM outbox_deliveries o WITH (READPAST) {OutboxSql.ActiveSubscription}
                       WHERE o.tenant_id = h.tenant_id AND o.subscription_id = TRY_CONVERT(uniqueidentifier, h.destination_key)
                         AND {DueCondition})
         ORDER BY h.destination_key;

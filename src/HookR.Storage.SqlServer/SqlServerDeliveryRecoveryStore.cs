@@ -60,10 +60,20 @@ public sealed class SqlServerDeliveryRecoveryStore(IDbContextFactory<HookRDbCont
 
                 var rows = await context.OutboxDeliveries
                     .Where(d => d.TenantId == tenant.TenantId && d.InboxEventId == eventId)
-                    .Select(d => new { d.SubscriptionId, d.State })
+                    .Select(d => new
+                    {
+                        d.SubscriptionId,
+                        d.State,
+                        Deleted = context.Subscriptions.Any(s => s.TenantId == tenant.TenantId && s.Id == d.SubscriptionId && s.DeletedAt != null),
+                    })
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
-                var subscriptions = ReplayTargets.Select(rows.Select(row => (row.SubscriptionId, row.State)));
+
+                // An event delivered before its subscription was deleted has no cancelled row to say so (card P-07).
+                var deleted = rows.Where(row => row.Deleted).Select(row => row.SubscriptionId).ToHashSet();
+                var subscriptions = ReplayTargets.Select(rows.Select(row => (row.SubscriptionId, row.State)))
+                    .Where(subscriptionId => !deleted.Contains(subscriptionId))
+                    .ToList();
                 foreach (var subscriptionId in subscriptions)
                 {
                     context.OutboxDeliveries.Add(new OutboxDeliveryRow

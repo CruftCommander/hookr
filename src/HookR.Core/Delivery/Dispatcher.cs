@@ -75,7 +75,7 @@ public sealed class Dispatcher
 
     private async Task<(bool Recorded, DeliveryState State)> AttemptAsync(OutboxDelivery delivery, CancellationToken cancellationToken)
     {
-        var policy = _options.Retry;
+        var policy = PolicyFor(delivery);
         var pastMaxAge = RetrySchedule.IsPastMaxAge(policy, delivery.AgeFrom, _timeProvider.GetUtcNow());
         var outcome = pastMaxAge
             ? new DeliveryOutcome(DeliveryState.DeadLettered, null, MaxAgeErrorCode)
@@ -113,6 +113,16 @@ public sealed class Dispatcher
             return DeliveryAttemptResult.Failure(SinkErrorCode);
         }
     }
+
+    // The subscription sets how many attempts and how long (card P-07); the delays between attempts are the same for all.
+    private RetryPolicy PolicyFor(OutboxDelivery delivery) => new()
+    {
+        BaseDelay = _options.Retry.BaseDelay,
+        Factor = _options.Retry.Factor,
+        MaxDelay = _options.Retry.MaxDelay,
+        MaxAttempts = delivery.MaxAttempts,
+        MaxAge = delivery.MaxAge,
+    };
 
     // attemptCount already includes this attempt: the claim adds one before the attempt runs.
     private DeliveryOutcome OutcomeOf(DeliveryAttemptResult result, int attemptCount, RetryPolicy policy)
