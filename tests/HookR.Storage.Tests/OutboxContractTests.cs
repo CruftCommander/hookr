@@ -14,6 +14,9 @@ public abstract partial class StorageContractTests
 {
     private static readonly TimeSpan LongLease = TimeSpan.FromMinutes(5);
 
+    /// <summary>How long a call that must not wait for a lock may take.</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     // A cap no test reaches, for tests that are not about the bulkhead.
     private const int NoCap = 1000;
 

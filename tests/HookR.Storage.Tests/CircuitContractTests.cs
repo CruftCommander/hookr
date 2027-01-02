@@ -126,6 +126,24 @@ public abstract partial class StorageContractTests
     }
 
     [Fact]
+    public async Task Closing_a_circuit_never_waits_for_a_delivery_of_another_destination()
+    {
+        var tenant = NewTenant();
+        var (subscription, _) = await OpenCircuitAsync(tenant, 3);
+        await ExpireCircuitWaitAsync(tenant, DestinationCircuit.KeyFor(subscription));
+        var store = CreateOutboxStore(tenant);
+        var probe = (await store.ClaimAsync(1, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
+        (await store.CompleteAsync(probe.Id, probe.ClaimToken!.Value, Delivered, Ct)).ShouldBeTrue();
+        var (other, _) = await SeedDestinationAsync(tenant, 3);
+        await using var claim = await HoldDeliveriesLockAsync(tenant, other);
+
+        var closed = await store.ReportOutcomeAsync(new CircuitReport(subscription, probe.CircuitGeneration, true), new CircuitOptions(), new Random(1), Ct)
+            .WaitAsync(Patience, Ct);
+
+        closed.State.ShouldBe(CircuitState.Closed);
+    }
+
+    [Fact]
     public async Task An_open_circuit_past_its_wait_takes_no_probe_while_its_subscription_is_paused()
     {
         var tenant = NewTenant();
