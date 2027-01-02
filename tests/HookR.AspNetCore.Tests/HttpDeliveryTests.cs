@@ -61,27 +61,39 @@ public sealed class HttpDeliveryTests(IngestFixture fixture) : IClassFixture<Ing
     public async Task The_host_does_not_start_when_its_own_database_is_listed()
     {
         var database = new NpgsqlConnectionStringBuilder(fixture.Database.ConnectionString);
-        await using var host = fixture.Create(new Dictionary<string, string?>
+        (await StartupProblemAsync(new Dictionary<string, string?>
         {
             ["ConnectionStrings:HookR"] = fixture.Database.ConnectionString,
             ["HookR:Http:AllowedDestinations:0"] = string.Create(CultureInfo.InvariantCulture, $"{database.Host}:{database.Port}"),
-        });
-
-        Should.Throw<OptionsValidationException>(() => host.Server).Message.ShouldContain("is HookR's own database");
+        })).ShouldContain("is HookR's own database");
     }
 
     [Theory]
     [InlineData("/var/run/postgresql")]
     [InlineData("@hookr")]
-    public async Task The_host_refuses_a_list_when_its_database_is_a_local_socket(string socket)
-    {
-        await using var host = fixture.Create(new Dictionary<string, string?>
+    public async Task The_host_refuses_a_list_when_its_database_is_a_local_socket(string socket) =>
+        (await StartupProblemAsync(new Dictionary<string, string?>
         {
             ["ConnectionStrings:HookR"] = new NpgsqlConnectionStringBuilder(fixture.Database.ConnectionString) { Host = socket }.ConnectionString,
             ["HookR:Http:AllowedDestinations:0"] = "orders.internal:8443",
-        });
+        })).ShouldContain("did not say where its database is");
 
-        Should.Throw<OptionsValidationException>(() => host.Server).Message.ShouldContain("did not say where its database is");
+    /// <summary>
+    /// What the real host's startup check says about these settings. The check runs where the host runs it, and its error is
+    /// kept here instead of stopping the host, because a host that fails to start can race its own disposal and hide the
+    /// error (see <see cref="StartupTests"/>).
+    /// </summary>
+    private async Task<string> StartupProblemAsync(Dictionary<string, string?> settings)
+    {
+        OptionsValidationException? problem = null;
+        await using var host = fixture.Create(settings, services =>
+        {
+            var check = services.Single(service => service.ServiceType == typeof(IStartupValidator)).ImplementationType!;
+            services.AddSingleton<IStartupValidator>(provider => new KeptProblem(
+                (IStartupValidator)ActivatorUtilities.CreateInstance(provider, check), error => problem = error));
+        });
+        _ = host.Server;
+        return problem.ShouldNotBeNull("the startup check found nothing wrong").Message;
     }
 
     private async Task<(DeliveryRow Row, string Body)> DeliverAsync(HttpsServer server, byte[] key, bool listed)
@@ -166,4 +178,19 @@ public sealed class HttpDeliveryTests(IngestFixture fixture) : IClassFixture<Ing
     }
 
     private sealed record DeliveryRow(Guid EventId, string State, int Attempts, string? ErrorCode);
+
+    private sealed class KeptProblem(IStartupValidator inner, Action<OptionsValidationException> keep) : IStartupValidator
+    {
+        public void Validate()
+        {
+            try
+            {
+                inner.Validate();
+            }
+            catch (OptionsValidationException error)
+            {
+                keep(error);
+            }
+        }
+    }
 }
