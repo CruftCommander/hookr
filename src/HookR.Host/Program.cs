@@ -19,6 +19,7 @@ builder.Services.AddHookRAdmin(); // TODO(M5): the admin routes deny everyone un
 // Delivery. Each destination kind this host serves adds one IDestinationSink; in-process handlers add themselves by
 // name with AddHookRHandler.
 builder.Services.AddHookRDispatcher(builder.Configuration);
+builder.Services.AddHookRDeadLetterMonitor(builder.Configuration);
 builder.Services.AddSingleton<IDeliverySink, DestinationRouter>();
 builder.Services.AddSingleton<DestinationSinkCatalog>();
 builder.Services.AddSingleton<IDestinationSink, HandlerSink>();

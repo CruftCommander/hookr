@@ -184,6 +184,7 @@ public sealed class HandlerDeliveryTests(IngestFixture fixture) : IClassFixture<
                 ["HookR:Sources:github:Secrets:0:Value"] = fixture.GitHub.Secret,
                 ["HookR:Dispatcher:PollInterval"] = "00:00:00.020",
                 ["HookR:Dispatcher:Retry:BaseDelay"] = "00:00:00.010",
+                ["HookR:DeadLetters:AlarmThreshold"] = "1000", // these tests leave dead letters in one database on purpose
             },
             services =>
             {
