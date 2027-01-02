@@ -290,6 +290,24 @@ public abstract partial class StorageContractTests
         await Should.ThrowAsync<ArgumentException>(() => store.ListAsync(string.Empty, Ct));
     }
 
+    [Fact]
+    public async Task A_delete_never_waits_for_a_delivery_of_another_destination()
+    {
+        // A claim holds the rows it took while it waits for its next destination, which a delete may hold. If the delete
+        // then waited for one of those rows, the two would deadlock. The same event went to both destinations, so their
+        // rows lie next to each other.
+        var (tenant, eventId) = await SeedAsync(deliveries: 2);
+        var rows = await ReadOutboxRowsAsync(tenant, eventId);
+        foreach (var (deleted, held) in new[] { (rows[0], rows[1]), (rows[1], rows[0]) })
+        {
+            await using var claim = await HoldDeliveriesLockAsync(tenant, held.SubscriptionId);
+
+            (await CreateSubscriptionStore(tenant).DeleteAsync(deleted.SubscriptionId, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct)).ShouldBeTrue();
+        }
+
+        (await ReadOutboxRowsAsync(tenant, eventId)).ShouldAllBe(row => row.State == DeliveryState.Cancelled);
+    }
+
     protected internal static Subscription NewSubscription() => new(
         Guid.CreateVersion7(),
         Source: "github",
