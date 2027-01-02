@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using System.Text.Json;
+using HookR.Core.Delivery;
 using HookR.Core.Storage;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -28,7 +30,10 @@ public static class AdminScopes
     /// <summary>Read subscriptions.</summary>
     public const string SubscriptionsRead = "subscriptions:read";
 
-    /// <summary>Create, change, and delete subscriptions.</summary>
+    /// <summary>
+    /// Create, change, and delete subscriptions. Whoever holds it chooses where events go: to any public HTTPS address, to
+    /// the internal ones in <c>HookR:Http</c>, and to any SQS queue or SNS topic that the host's AWS role may send to.
+    /// </summary>
     public const string SubscriptionsWrite = "subscriptions:write";
 
     /// <summary>Erase the stored data of one subject.</summary>
@@ -53,7 +58,8 @@ public static class AdminScopes
 
 /// <summary>
 /// Registers and maps the admin API under <c>/api/v1</c>: replay of one event and bulk requeue of dead letters (card
-/// M4-06), and the sign-in that guards them (card P-14, ADR 0010). Every route requires a valid token and its own scope.
+/// M4-06), subscriptions (card P-15), and the sign-in that guards them (card P-14, ADR 0010). Every route requires a valid
+/// token and its own scope.
 /// </summary>
 public static class HookRAdminExtensions
 {
@@ -75,7 +81,9 @@ public static class HookRAdminExtensions
     /// <summary>
     /// Adds the admin API's services and its sign-in, bound from <c>HookR:Admin:Issuer</c> and
     /// <c>HookR:Admin:Audience</c> and validated at startup. With neither set, every admin route answers <c>401</c>. The
-    /// host must also register an <see cref="IDeliveryRecoveryStore"/>.
+    /// host must also register an <see cref="IDeliveryRecoveryStore"/>, an <see cref="ISubscriptionStore"/>, a
+    /// <see cref="DestinationSinkCatalog"/>, and an <see cref="IOutboundSecretProvider"/>. The sources a subscription can
+    /// name are the ones <see cref="HookRIngestExtensions.AddHookRIngest"/> reads.
     /// </summary>
     /// <param name="services">The host's services.</param>
     /// <param name="configuration">The host's configuration.</param>
@@ -111,12 +119,15 @@ public static class HookRAdminExtensions
 
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, AdminCallLog>();
         services.TryAddScoped<AdminEndpoints>();
+        services.TryAddScoped<SubscriptionRequestValidator>();
+        services.TryAddScoped<SubscriptionEndpoints>();
         return services;
     }
 
     /// <summary>
-    /// Maps <c>POST /api/v1/events/{id}/replay</c> and <c>POST /api/v1/dead-letters/requeue</c>, both behind
-    /// <see cref="AdminPolicy"/> and the scope <see cref="AdminScopes.EventsReplay"/>.
+    /// Maps the admin routes, all behind <see cref="AdminPolicy"/> and a scope each:
+    /// <c>POST /api/v1/events/{id}/replay</c> and <c>POST /api/v1/dead-letters/requeue</c>, and the routes that list, read,
+    /// create, change, and delete subscriptions under <c>/api/v1/subscriptions</c>.
     /// </summary>
     public static RouteGroupBuilder MapHookRAdmin(this IEndpointRouteBuilder endpoints)
     {
@@ -125,6 +136,17 @@ public static class HookRAdminExtensions
             admin.ReplayAsync(id, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.EventsReplay));
         api.MapPost("/dead-letters/requeue", (RequeueRequest? request, AdminEndpoints admin, CancellationToken cancellationToken) =>
             admin.RequeueAsync(request, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.EventsReplay));
+
+        api.MapGet("/subscriptions", (string? source, SubscriptionEndpoints subscriptions, CancellationToken cancellationToken) =>
+            subscriptions.ListAsync(source, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsRead));
+        api.MapGet("/subscriptions/{id:guid}", (Guid id, SubscriptionEndpoints subscriptions, CancellationToken cancellationToken) =>
+            subscriptions.GetAsync(id, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsRead));
+        api.MapPost("/subscriptions", (JsonElement body, SubscriptionEndpoints subscriptions, CancellationToken cancellationToken) =>
+            subscriptions.CreateAsync(body, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsWrite));
+        api.MapPatch("/subscriptions/{id:guid}", (Guid id, JsonElement body, SubscriptionEndpoints subscriptions, CancellationToken cancellationToken) =>
+            subscriptions.ChangeAsync(id, body, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsWrite));
+        api.MapDelete("/subscriptions/{id:guid}", (Guid id, SubscriptionEndpoints subscriptions, CancellationToken cancellationToken) =>
+            subscriptions.DeleteAsync(id, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.SubscriptionsWrite));
         return api;
     }
 }

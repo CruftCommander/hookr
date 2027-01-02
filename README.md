@@ -2,13 +2,13 @@
 
 HookR (Hook Relay) is a generic, resilient webhook ingestion service for .NET. It verifies provider signatures, deduplicates each event, and stores it as a CloudEvents 1.0 envelope. Then it delivers the event to each subscriber, over HTTPS, to AWS SQS or SNS, or to a handler in the same process, with retries and dead letters.
 
-> **Status:** in development, with no release yet. HookR receives, verifies, stores, and delivers webhooks today. There is no API to set up a subscription yet. See [Status](#status).
+> **Status:** in development, with no release yet. HookR receives, verifies, stores, and delivers webhooks today, and you set up each subscription through its admin API. See [Status](#status).
 
 ## Where HookR fits
 
 HookR sits between the services that send you webhooks and the internal services that act on them. It verifies, stores, routes, and delivers each event. It never acts on what the event means.
 
-The diagram shows the v0.1.0 design. All of it works today except replay from the admin API, which has no sign-in yet.
+The diagram shows the v0.1.0 design. All of it works today.
 
 ```mermaid
 flowchart LR
@@ -80,17 +80,81 @@ HookR has no release or published package yet. This section describes the code o
 - **Card data:** a body that appears to hold a payment card number is not stored. HookR records the rejection and still returns `202 Accepted`. A long id can look like a card number, so each source can exclude known fields from the check.
 - **Routing:** each stored event goes to every subscription that matches its source, its type, and its attributes.
 - **Delivery engine:** leased claims, retries with backoff and `Retry-After`, dead letters, a circuit breaker, and a concurrency limit per destination. Delivery is at least once, and each message carries an idempotency key.
+- **Admin API:** create, read, change, pause, and delete subscriptions, replay one event, and requeue dead letters, all under `/api/v1`. Sign-in is a token from the OpenID Connect issuer you name, and each route needs its own scope ([ADR 0010](docs/adr/0010-admin-sign-in.md)).
 - **Destinations:** HTTPS with Standard Webhooks signing and a check against private addresses ([ADR 0009](docs/adr/0009-destination-address-check.md)), AWS SQS, standard AWS SNS topics, and in-process handlers. The SQS and SNS sinks are tested against fakes, not against AWS.
 
-### Built and tested, but not open yet
+### Deliver events to a subscriber
 
-- **Subscriptions:** HookR stores and follows them, but only code can create one until the admin API has routes for it.
-- **Recovery routes:** replay of one event and bulk requeue of dead letters, under `/api/v1`. Every request gets `401` until admin sign-in exists.
+A subscription sends the events of one source to one destination. To set one up:
+
+1. In HookR's configuration, set these values. HookR reads them at startup.
+
+   | Setting | Required | Description |
+   | --- | --- | --- |
+   | `HookR:Admin:Issuer` and `HookR:Admin:Audience` | Yes | Whose tokens the admin API accepts. Without them, every admin route answers `401`. |
+   | `HookR:Sources:{name}` | Yes | A source that sends you webhooks: its `Scheme` and its `Secrets`. |
+   | `HookR:OutboundSecrets:{name}` | For HTTPS | A secret to sign deliveries with: `whsec_` and 24 to 64 random bytes in base64. The subscriber needs the same one. |
+   | `HookR:Http:AllowedDestinations` | No | The host and port of each internal service HookR may send to. Public addresses need no entry. |
+
+2. Get an access token with the scope `subscriptions:write` from your issuer.
+
+3. Create the subscription. Replace `REPOSITORY_FOLDER`, `HOOKR_ADDRESS`, and the values in the body. The second command waits for you to paste the token, and doesn't show it.
+
+   Bash:
+
+   ```bash
+   cd REPOSITORY_FOLDER
+   read -rs HOOKR_TOKEN
+   curl --fail-with-body -X POST "https://HOOKR_ADDRESS/api/v1/subscriptions" \
+     -H "Authorization: Bearer $HOOKR_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{
+       "source": "github",
+       "eventTypePatterns": ["pull_request.*"],
+       "destination": {"kind": "http", "settings": {"url": "https://orders.example.com/hooks"}},
+       "signingSecretRefs": ["config:orders-2027"]
+     }'
+   ```
+
+   PowerShell 7:
+
+   ```powershell
+   cd REPOSITORY_FOLDER
+   $HookrToken = Read-Host "Access token" -MaskInput
+   Invoke-RestMethod -Method Post -Uri "https://HOOKR_ADDRESS/api/v1/subscriptions" `
+     -Headers @{ Authorization = "Bearer $HookrToken" } `
+     -ContentType "application/json" `
+     -Body '{
+       "source": "github",
+       "eventTypePatterns": ["pull_request.*"],
+       "destination": {"kind": "http", "settings": {"url": "https://orders.example.com/hooks"}},
+       "signingSecretRefs": ["config:orders-2027"]
+     }'
+   ```
+
+HookR then sends each new event that matches, signed the [Standard Webhooks](https://www.standardwebhooks.com/) way. An event that arrived before the subscription isn't sent.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `source` | Yes | A source in the configuration. |
+| `eventTypePatterns` | Yes | At least one: an exact type such as `pull_request.opened`, everything below a name such as `pull_request.*`, or `*`. |
+| `destination` | Yes | A `kind` and its `settings`: `http` with a `url`, `sqs` with an `arn` (and a `messageGroup` for a FIFO queue), or `sns` with an `arn`. |
+| `signingSecretRefs` | For `http` | The name of one secret, or two while you replace it, each as `config:` and its name. Never the secret itself. |
+| `attributeFilter` | No | CloudEvents attributes the event must carry, each with exactly this value. Default: none. |
+| `maxAttempts` | No | Attempts before a delivery becomes a dead letter. Default: 10. |
+| `maxAgeSeconds` | No | How long HookR keeps trying one delivery. Default: 86400, which is 24 hours. |
+| `paused` | No | Whether its deliveries wait. Default: `false`. |
+
+- **Change:** `PATCH /api/v1/subscriptions/{id}` with only the fields to replace. `{"paused": true}` pauses, and `{"paused": false}` resumes.
+- **Read:** `GET /api/v1/subscriptions`, with `?source=` for one source, or `GET /api/v1/subscriptions/{id}`. These need `subscriptions:read`. A URL's path and query show as `***`, so send the whole URL when you change a destination.
+- **Delete:** `DELETE /api/v1/subscriptions/{id}`. It can't be undone, and the deliveries still waiting are cancelled.
+
+> [!WARNING]
+> Whoever holds `subscriptions:write` chooses where your events go: to any public HTTPS address, to the internal ones you allow, and to any SQS queue or SNS topic that HookR's AWS role can send to. Give the role `sqs:SendMessage`, `sqs:GetQueueUrl`, and `sns:Publish` on the exact queues and topics you use, never on `*`.
 
 ### Planned for v0.1.0
 
-- Admin sign-in for the `/api/v1` routes.
-- An admin API for subscriptions: create, change, pause, and test.
+- A test send for a subscription, and subscriptions from a configuration file.
 - Read APIs for events, delivery attempts, dead letters, and stats, described in OpenAPI 3.1.
 - More verifiers, including Twilio and SNS.
 - AWS CDK stack in C#, deployed on demand with one-command teardown.

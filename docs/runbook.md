@@ -62,8 +62,7 @@ Look up `last_error_code`. Fix the cause before you requeue, or the same deliver
 
 A requeue sends each dead letter again with its first idempotency key, so a subscriber that already has the event can ignore it. It starts with a full set of attempts and a new maximum age.
 
-> [!IMPORTANT]
-> These commands don't work yet. Every admin route answers `401` until admin sign-in is built. Until then, the dead letters stay where they are, and only deleting their subscription cancels them.
+These commands need an access token with the scope `events:replay`. If every one answers `401`, check `HookR:Admin:Issuer` and `HookR:Admin:Audience` ([ADR 0010](adr/0010-admin-sign-in.md)).
 
 First, count what would move. Replace `REPOSITORY_FOLDER`, `HOOKR_ADDRESS`, and `SUBSCRIPTION_ID`. To include every subscription, leave out `subscriptionId`. The second command waits for you to paste an access token. It doesn't show the token or keep it in the shell's history.
 
