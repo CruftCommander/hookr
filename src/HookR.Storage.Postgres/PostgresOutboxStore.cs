@@ -14,7 +14,8 @@ namespace HookR.Storage.Postgres;
 /// claim token from the database clock. Completion is fenced: it changes the row only while the caller's claim token
 /// is still the row's and its lease has not expired. Each destination's circuit breaker (card M4-04) lives in
 /// <c>destination_health</c>: the claim skips destinations whose circuit is not closed and takes at most one probe per
-/// recovering destination, and each recorded outcome updates the circuit under a row lock.
+/// recovering destination, skips paused and deleted subscriptions (card P-07), and each recorded outcome updates the
+/// circuit under a row lock.
 /// </summary>
 public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contextFactory, ITenantDatabaseResolver tenantResolver)
     : IOutboxStore
@@ -38,14 +39,15 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
             updated_at = now()
         FROM due
         WHERE o.id = due.id
-        RETURNING {string.Join(", ", Columns.Split(", ").Select(column => "o." + column))}, due.generation, o.requeued_at
+        RETURNING {string.Join(", ", Columns.Split(", ").Select(column => "o." + column))}, due.generation, o.requeued_at, due.max_attempts, due.max_age
         """;
 
-    // Destinations with due rows and no open or half-open circuit, earliest due first. Read without locks: each is then
-    // locked and checked on its own (the bulkhead, card M4-05).
+    // Destinations with due rows, an active subscription, and no open or half-open circuit, earliest due first. Read
+    // without locks: each is then locked and checked on its own (the bulkhead, card M4-05).
     private static readonly string CandidatesSql = $"""
         SELECT o.subscription_id
         FROM outbox_deliveries o
+        {OutboxSql.ActiveSubscription}
         LEFT JOIN destination_health h ON h.tenant_id = o.tenant_id AND h.destination_key = o.subscription_id::text
         WHERE o.tenant_id = @tenant
           AND {DueCondition}
@@ -72,31 +74,33 @@ public sealed class PostgresOutboxStore(IDbContextFactory<HookRDbContext> contex
         WHERE tenant_id = @tenant AND subscription_id = @subscription AND state = 'Leased' AND lease_expires_at > now();
         """;
 
-    // Circuits that may be waiting for a probe and have a due row. Read twice: unlocked at the start of a claim, to keep
-    // their slots back, and with FOR UPDATE SKIP LOCKED at the end, to take them. SKIP LOCKED makes taking a probe a
-    // conditional update that never waits: a dispatcher that cannot lock the row does not see it, and one that locks it
-    // after another took the probe sees a half-open circuit with a live probe lease, which
-    // DestinationCircuit.CanTakeProbe rejects.
+    // Circuits that may be waiting for a probe and have a due row of an active subscription. Read twice: unlocked at
+    // the start of a claim, to keep their slots back, and with FOR UPDATE SKIP LOCKED at the end, to take them. SKIP
+    // LOCKED makes taking a probe a conditional update that never waits: a dispatcher that cannot lock the row does not
+    // see it, and one that locks it after another took the probe sees a half-open circuit with a live probe lease,
+    // which DestinationCircuit.CanTakeProbe rejects.
     private static readonly string UnlockedProbeCandidatesSql = $"""
         SELECT h.destination_key, {string.Join(", ", OutboxSql.HealthColumns.Split(", ").Select(column => "h." + column))}, now()
         FROM destination_health h
         WHERE h.tenant_id = @tenant
           AND h.circuit_state <> '{CircuitState.Closed}'
-          AND EXISTS (SELECT 1 FROM outbox_deliveries o
+          AND EXISTS (SELECT 1 FROM outbox_deliveries o {OutboxSql.ActiveSubscription}
                       WHERE o.tenant_id = h.tenant_id AND o.subscription_id = h.destination_key::uuid AND {DueCondition})
         ORDER BY h.destination_key
         """;
 
     private static readonly string ProbeCandidatesSql = UnlockedProbeCandidatesSql + "\nFOR UPDATE OF h SKIP LOCKED";
 
+    // FOR UPDATE OF o: the joined subscription is read, never locked.
     private static readonly string DestinationClaimSql = $"""
         WITH due AS (
-            SELECT o.id, @generation AS generation
+            SELECT o.id, @generation AS generation, s.max_attempts, s.max_age
             FROM outbox_deliveries o
+            {OutboxSql.ActiveSubscription}
             WHERE o.tenant_id = @tenant AND o.subscription_id = @subscription AND {DueCondition}
             ORDER BY o.next_attempt_at, o.id
             LIMIT @max
-            FOR UPDATE SKIP LOCKED)
+            FOR UPDATE OF o SKIP LOCKED)
         {ClaimUpdate}
         """;
 

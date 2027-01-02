@@ -11,14 +11,16 @@ public interface IOutboxStore
     /// <summary>
     /// Claims up to <paramref name="maxCount"/> deliveries that are due (<see cref="DeliveryState.Pending"/> or
     /// <see cref="DeliveryState.Retrying"/> with a next attempt time not after now, or
-    /// <see cref="DeliveryState.Leased"/> with an expired lease), skipping rows another dispatcher holds and rows whose
-    /// destination circuit is not closed (card M4-04). A destination whose open circuit has waited out its open time, or
-    /// whose half-open probe lease expired, gets exactly one probe row: the claim takes the probe with a conditional
-    /// update on the locked <c>destination_health</c> row, so concurrent dispatchers cannot both take it. Every other
-    /// destination is claimed under its locked <c>destination_health</c> row, taking at most its concurrency cap minus
-    /// its unexpired leases (the bulkhead, card M4-05); a destination another dispatcher is claiming is skipped this
-    /// time. Each claimed row becomes <see cref="DeliveryState.Leased"/> with a lease of <paramref name="lease"/>, a new claim token, and
-    /// its attempt count raised by one.
+    /// <see cref="DeliveryState.Leased"/> with an expired lease), skipping rows another dispatcher holds, rows whose
+    /// subscription is paused or deleted (card P-07), and rows whose destination circuit is not closed (card M4-04).
+    /// A skipped row spends no attempt, and a paused or deleted subscription's circuit gets no probe. A destination
+    /// whose open circuit has waited out its open time, or whose half-open probe lease expired, gets exactly one probe
+    /// row: the claim takes the probe with a conditional update on the locked <c>destination_health</c> row, so
+    /// concurrent dispatchers cannot both take it. Every other destination is claimed under its locked
+    /// <c>destination_health</c> row, taking at most its concurrency cap minus its unexpired leases (the bulkhead, card
+    /// M4-05); a destination another dispatcher is claiming is skipped this time. Each claimed row becomes <see
+    /// cref="DeliveryState.Leased"/> with a lease of <paramref name="lease"/>, a new claim token, and its attempt count
+    /// raised by one, and carries its subscription's limits.
     /// </summary>
     /// <param name="maxCount">The most rows to claim.</param>
     /// <param name="lease">How long the claim holds; validated at startup to exceed the attempt timeout by 30 seconds.</param>

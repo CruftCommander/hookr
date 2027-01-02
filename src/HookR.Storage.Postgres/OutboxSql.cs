@@ -28,6 +28,14 @@ internal static class OutboxSql
     /// </summary>
     public const int CandidateFactor = 4;
 
+    /// <summary>
+    /// Joins outbox row <c>o</c> to its subscription <c>s</c>, leaving out rows whose subscription is paused or deleted
+    /// (card P-07). The claim only reads the subscription and never locks it, so the lock order of card M4-05 stands:
+    /// destinations in key order, then outbox rows.
+    /// </summary>
+    public const string ActiveSubscription =
+        "JOIN subscriptions s ON s.id = o.subscription_id AND s.tenant_id = o.tenant_id AND NOT s.paused AND s.deleted_at IS NULL";
+
     private static readonly DeliveryState[] Outcomes = [DeliveryState.Delivered, DeliveryState.Retrying, DeliveryState.DeadLettered];
 
     public static void ValidateClaim(int maxCount, TimeSpan lease, int defaultMaxConcurrency)
@@ -80,11 +88,16 @@ internal static class OutboxSql
         reader.GetValue(11) as string);
 
     /// <summary>
-    /// Reads a claimed row followed by its circuit generation (column 12) and its requeue time (column 13), the shape
-    /// every claim statement returns.
+    /// Reads a claimed row followed by its circuit generation (column 12), its requeue time (column 13), and its
+    /// subscription's maximum attempts and age (columns 14 and 15), the shape every claim statement returns.
     /// </summary>
-    public static OutboxDelivery ReadClaimedWithGeneration(DbDataReader reader) =>
-        ReadClaimed(reader) with { CircuitGeneration = reader.GetInt64(12), RequeuedAt = NullableTime(reader, 13) };
+    public static OutboxDelivery ReadClaimedWithGeneration(DbDataReader reader) => ReadClaimed(reader) with
+    {
+        CircuitGeneration = reader.GetInt64(12),
+        RequeuedAt = NullableTime(reader, 13),
+        MaxAttempts = reader.GetInt32(14),
+        MaxAge = reader.GetFieldValue<TimeSpan>(15),
+    };
 
     /// <summary>Checks a circuit report's arguments before any SQL runs.</summary>
     public static void ValidateReport(CircuitReport report, CircuitOptions options, Random random)

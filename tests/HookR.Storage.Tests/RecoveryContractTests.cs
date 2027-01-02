@@ -73,6 +73,30 @@ public abstract partial class StorageContractTests
     }
 
     [Fact]
+    public async Task Replay_skips_a_subscription_deleted_after_the_event_was_delivered_to_it()
+    {
+        var (tenant, inboxEventId) = await SeedAsync(2);
+        var outbox = CreateOutboxStore(tenant);
+        foreach (var claim in await outbox.ClaimAsync(2, LongLease, NoCap, Ct))
+        {
+            (await outbox.CompleteAsync(claim.Id, claim.ClaimToken!.Value, Delivered, Ct)).ShouldBeTrue();
+        }
+
+        var subscriptions = (await ReadOutboxRowsAsync(tenant, inboxEventId)).Select(r => r.SubscriptionId).ToList();
+        var recovery = CreateRecoveryStore(tenant);
+
+        (await CreateSubscriptionStore(tenant).DeleteAsync(subscriptions[0], Ct)).ShouldBeTrue();
+        (await recovery.ReplayAsync(inboxEventId, Guid.CreateVersion7(), Ct)).ShouldBe(new ReplayResult(ReplayStatus.Replayed, 1));
+        var rows = await ReadOutboxRowsAsync(tenant, inboxEventId);
+        rows.Count(r => r.SubscriptionId == subscriptions[0]).ShouldBe(1, "only the row delivered before the delete");
+        rows.Count(r => r.SubscriptionId == subscriptions[1]).ShouldBe(2);
+
+        (await CreateSubscriptionStore(tenant).DeleteAsync(subscriptions[1], Ct)).ShouldBeTrue();
+        (await recovery.ReplayAsync(inboxEventId, Guid.CreateVersion7(), Ct)).ShouldBe(new ReplayResult(ReplayStatus.NothingToReplay, 0));
+        (await ReadOutboxRowsAsync(tenant, inboxEventId)).Count.ShouldBe(3);
+    }
+
+    [Fact]
     public async Task Replay_of_an_erased_event_writes_nothing()
     {
         var (tenant, inboxEventId) = await SeedAsync(2);

@@ -126,6 +126,26 @@ public abstract partial class StorageContractTests
     }
 
     [Fact]
+    public async Task An_open_circuit_past_its_wait_takes_no_probe_while_its_subscription_is_paused()
+    {
+        var tenant = NewTenant();
+        var (subscription, eventIds) = await OpenCircuitAsync(tenant, 2);
+        var key = DestinationCircuit.KeyFor(subscription);
+        await ExpireCircuitWaitAsync(tenant, key);
+        await ChangeSubscriptionAsync(tenant, subscription, s => s with { Paused = true });
+        var before = (await ReadDestinationHealthAsync(tenant, key)).ShouldNotBeNull();
+        var store = CreateOutboxStore(tenant);
+
+        (await store.ClaimAsync(10, LongLease, NoCap, Ct)).ShouldBeEmpty();
+        (await ReadDestinationHealthAsync(tenant, key)).ShouldBe(before, "the circuit still waits for a probe");
+        (await ReadRowsAsync(tenant, eventIds)).ShouldAllBe(r => r.AttemptCount == 1);
+
+        await ChangeSubscriptionAsync(tenant, subscription, s => s with { Paused = false });
+        (await store.ClaimAsync(10, LongLease, NoCap, Ct)).ShouldHaveSingleItem("the probe");
+        (await ReadDestinationHealthAsync(tenant, key)).ShouldNotBeNull().State.ShouldBe(CircuitState.HalfOpen);
+    }
+
+    [Fact]
     public async Task Report_rejects_missing_arguments()
     {
         var store = CreateOutboxStore(NewTenant());

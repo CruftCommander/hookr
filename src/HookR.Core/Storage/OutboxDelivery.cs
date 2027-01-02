@@ -4,7 +4,7 @@ namespace HookR.Core.Storage;
 
 /// <summary>
 /// One delivery of one event to one subscription, as stored in <c>outbox_deliveries</c>. The destination is not
-/// here: the claim reads it from the subscription, so a destination change takes effect on the next attempt.
+/// here: it is read from the subscription for each attempt, so a destination change takes effect on the next one.
 /// </summary>
 /// <param name="Id">The delivery's id, a version 7 GUID.</param>
 /// <param name="InboxEventId">The event being delivered.</param>
@@ -44,6 +44,18 @@ public sealed record OutboxDelivery(
     /// restarts the maximum age, so it counts from here when set.
     /// </summary>
     public DateTimeOffset? RequeuedAt { get; init; }
+
+    /// <summary>
+    /// How many attempts the subscription allowed when this row was claimed, counting the first (card P-07). Set on a
+    /// claimed row, and read again by each claim, so a changed limit applies to the next attempt.
+    /// </summary>
+    public int MaxAttempts { get; init; }
+
+    /// <summary>
+    /// The subscription's maximum age when this row was claimed (card P-07), counted from <see cref="AgeFrom"/>. Set on
+    /// a claimed row, like <see cref="MaxAttempts"/>.
+    /// </summary>
+    public TimeSpan MaxAge { get; init; }
 
     /// <summary>Where the subscription's maximum age counts from: the last requeue, or else the row's creation.</summary>
     public DateTimeOffset AgeFrom => RequeuedAt ?? CreatedAt;
