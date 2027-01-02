@@ -71,7 +71,9 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
     // never overlap and the cap holds (the bulkhead, card M4-05). Claims take these locks in key order and no lock
     // holder waits on a claim, so they cannot deadlock. The unexpired leases are counted in a statement of their own,
     // after the lock, so under read committed snapshot the count cannot miss the leases of the claim whose commit
-    // released the lock.
+    // released the lock. READPAST, because this claim may hold rows that another claim waits for, and a plan that scans
+    // would wait for that claim's rows. Of this destination's leases it can only leave out one that is being completed,
+    // whose attempt is over.
     private const string LockDestinationSql = """
         BEGIN TRY
             INSERT INTO destination_health (tenant_id, destination_key, circuit_state, generation, window_started_at, window_successes, window_failures)
@@ -84,7 +86,7 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         SELECT circuit_state, generation, max_concurrency
         FROM destination_health WITH (UPDLOCK, ROWLOCK)
         WHERE tenant_id = @tenant AND destination_key = @key;
-        SELECT COUNT(*) FROM outbox_deliveries
+        SELECT COUNT(*) FROM outbox_deliveries WITH (READPAST)
         WHERE tenant_id = @tenant AND subscription_id = @subscription AND state = 'Leased' AND lease_expires_at > SYSDATETIMEOFFSET();
         """;
 
@@ -140,14 +142,15 @@ public sealed class SqlServerOutboxStore(IDbContextFactory<HookRDbContext> conte
         ORDER BY next_attempt_at, id;
         """;
 
-    // SQL Server has no array parameters, so the ids and their delays travel as one JSON document.
+    // SQL Server has no array parameters, so the ids and their delays travel as one JSON document. Each row is reached by
+    // its id: a scan would wait for another destination's rows while this holds its own.
     private const string ReleaseSql = """
         DECLARE @now datetimeoffset(6) = SYSDATETIMEOFFSET();
         UPDATE o
         SET next_attempt_at = DATEADD(microsecond, CAST(d.us % 1000000 AS int), DATEADD(second, CAST(d.us / 1000000 AS int), @now)),
             updated_at = @now
-        FROM outbox_deliveries o
-        JOIN OPENJSON(@released) WITH (id uniqueidentifier '$.id', us bigint '$.us') d ON o.id = d.id
+        FROM OPENJSON(@released) WITH (id uniqueidentifier '$.id', us bigint '$.us') d
+        INNER LOOP JOIN outbox_deliveries o WITH (ROWLOCK, FORCESEEK (pk_outbox_deliveries (id))) ON o.id = d.id
         WHERE o.tenant_id = @tenant;
         """;
 

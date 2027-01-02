@@ -21,6 +21,22 @@ public abstract partial class StorageContractTests
     protected abstract Task SetMaxConcurrencyAsync(string tenantId, string destinationKey, int? maxConcurrency);
 
     [Fact]
+    public async Task A_claim_never_waits_for_a_delivery_of_another_destination()
+    {
+        // The other claim may be waiting for this destination while it holds those rows.
+        var (tenant, eventId) = await SeedAsync(deliveries: 2);
+        var rows = await ReadOutboxRowsAsync(tenant, eventId);
+        foreach (var (claimed, held) in new[] { (rows[0], rows[1]), (rows[1], rows[0]) })
+        {
+            await using var claim = await HoldDeliveriesLockAsync(tenant, held.SubscriptionId);
+
+            var store = CreateOutboxStore(tenant);
+            (await store.ClaimAsync(2, LongLease, 1, Ct).WaitAsync(Patience, Ct)).ShouldHaveSingleItem().Id.ShouldBe(claimed.Id);
+            (await store.ClaimAsync(2, LongLease, 1, Ct).WaitAsync(Patience, Ct)).ShouldBeEmpty("the destination is at its cap");
+        }
+    }
+
+    [Fact]
     public async Task Three_dispatchers_against_a_cap_of_two_never_hold_more_than_two_leases_for_one_destination()
     {
         var tenant = NewTenant();

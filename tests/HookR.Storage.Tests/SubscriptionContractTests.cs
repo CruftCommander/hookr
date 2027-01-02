@@ -324,7 +324,7 @@ public abstract partial class StorageContractTests
         {
             await using var claim = await HoldDeliveriesLockAsync(tenant, held.SubscriptionId);
 
-            (await CreateSubscriptionStore(tenant).DeleteAsync(deleted.SubscriptionId, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct)).ShouldBeTrue();
+            (await CreateSubscriptionStore(tenant).DeleteAsync(deleted.SubscriptionId, Ct).WaitAsync(Patience, Ct)).ShouldBeTrue();
         }
 
         (await ReadOutboxRowsAsync(tenant, eventId)).ShouldAllBe(row => row.State == DeliveryState.Cancelled);

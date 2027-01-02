@@ -33,12 +33,14 @@ public sealed class PostgresDeliveryRecoveryStore(IDbContextFactory<HookRDbConte
     private const string CountSql = "SELECT count(*)::integer\n" + DeadLetterMatch;
 
     // The state machine allows DeadLettered -> Pending (requeue) and nothing else from here, and the WHERE re-checks the
-    // state, so a row that left DeadLettered since the dry run is not touched.
-    private const string RequeueSql = """
+    // state, so a row that left DeadLettered since the dry run is not touched. SKIP LOCKED leaves out a row that a delete
+    // or another requeue is changing: waiting for it while holding others could deadlock.
+    private const string RequeueSql = "WITH dead AS (SELECT o.id\n" + DeadLetterMatch + "\nFOR UPDATE OF o SKIP LOCKED)\n" + """
         UPDATE outbox_deliveries AS r
         SET state = 'Pending', attempt_count = 0, next_attempt_at = now(), requeued_at = now(), updated_at = now()
-        WHERE r.tenant_id = @tenant AND r.state = 'DeadLettered' AND r.id IN (SELECT o.id
-        """ + "\n" + DeadLetterMatch + ")";
+        FROM dead
+        WHERE r.id = dead.id
+        """;
 
     /// <inheritdoc />
     public async Task<ReplayResult> ReplayAsync(Guid eventId, Guid replayId, CancellationToken cancellationToken)

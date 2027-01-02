@@ -19,7 +19,7 @@ public sealed class SqlServerDeliveryRecoveryStore(IDbContextFactory<HookRDbCont
 {
     // Each condition is skipped when its parameter is null, so an empty filter matches every dead letter.
     private const string DeadLetterMatch = """
-        FROM outbox_deliveries o
+        FROM outbox_deliveries o WITH (READPAST)
         JOIN inbox_events e ON e.tenant_id = o.tenant_id AND e.id = o.inbox_event_id
         WHERE o.tenant_id = @tenant
           AND o.state = 'DeadLettered'
@@ -30,16 +30,24 @@ public sealed class SqlServerDeliveryRecoveryStore(IDbContextFactory<HookRDbCont
           AND (@to IS NULL OR e.received_at < @to)
         """;
 
-    private const string CountSql = "SELECT count(*)\n" + DeadLetterMatch;
+    private const string CountSql = "SELECT COUNT(*)\n" + DeadLetterMatch;
 
     // The state machine allows DeadLettered -> Pending (requeue) and nothing else from here, and the WHERE re-checks the
-    // state, so a row that left DeadLettered since the dry run is not touched.
+    // state, so a row that left DeadLettered since the dry run is not touched. As in the sweep, the rows are found without
+    // update locks, then locked and checked again by id. READPAST leaves out a row that another transaction is changing:
+    // waiting for it while holding others could deadlock.
     private const string RequeueSql = """
+        DECLARE @dead TABLE (id uniqueidentifier PRIMARY KEY);
+        INSERT INTO @dead (id)
+        SELECT o.id
+        """ + "\n" + DeadLetterMatch + ";\n" + """
         UPDATE r
         SET state = 'Pending', attempt_count = 0, next_attempt_at = SYSDATETIMEOFFSET(), requeued_at = SYSDATETIMEOFFSET(), updated_at = SYSDATETIMEOFFSET()
-        FROM outbox_deliveries AS r
-        WHERE r.tenant_id = @tenant AND r.state = 'DeadLettered' AND r.id IN (SELECT o.id
-        """ + "\n" + DeadLetterMatch + ")";
+        FROM @dead dead
+        INNER LOOP JOIN outbox_deliveries r WITH (READPAST, ROWLOCK, FORCESEEK (pk_outbox_deliveries (id))) ON r.id = dead.id
+        WHERE r.tenant_id = @tenant AND r.state = 'DeadLettered';
+        SELECT @@ROWCOUNT;
+        """;
 
     /// <inheritdoc />
     public async Task<ReplayResult> ReplayAsync(Guid eventId, Guid replayId, CancellationToken cancellationToken)
@@ -99,13 +107,13 @@ public sealed class SqlServerDeliveryRecoveryStore(IDbContextFactory<HookRDbCont
 
     /// <inheritdoc />
     public Task<int> CountDeadLettersAsync(DeadLetterFilter filter, CancellationToken cancellationToken) =>
-        RunFilteredAsync(CountSql, filter, scalar: true, cancellationToken);
+        RunFilteredAsync(CountSql, filter, cancellationToken);
 
     /// <inheritdoc />
     public Task<int> RequeueAsync(DeadLetterFilter filter, CancellationToken cancellationToken) =>
-        RunFilteredAsync(RequeueSql, filter, scalar: false, cancellationToken);
+        RunFilteredAsync(RequeueSql, filter, cancellationToken);
 
-    private async Task<int> RunFilteredAsync(string sql, DeadLetterFilter filter, bool scalar, CancellationToken cancellationToken)
+    private async Task<int> RunFilteredAsync(string sql, DeadLetterFilter filter, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(filter);
         var tenant = await tenantResolver.ResolveAsync(cancellationToken).ConfigureAwait(false);
@@ -123,9 +131,7 @@ public sealed class SqlServerDeliveryRecoveryStore(IDbContextFactory<HookRDbCont
                     command.Transaction = transaction.GetDbTransaction();
                     command.CommandText = sql;
                     AddFilter(command, tenant.TenantId, filter);
-                    var result = scalar
-                        ? (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!
-                        : await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    var result = (int)(await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false))!;
                     await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
                     return result;
                 }
