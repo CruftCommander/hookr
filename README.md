@@ -138,7 +138,7 @@ HookR then sends each new event that matches, signed the [Standard Webhooks](htt
 | --- | --- | --- |
 | `source` | Yes | A source in the configuration. |
 | `eventTypePatterns` | Yes | At least one: an exact type such as `pull_request.opened`, everything below a name such as `pull_request.*`, or `*`. |
-| `destination` | Yes | A `kind` and its `settings`: `http` with a `url`, `sqs` with an `arn` (and a `messageGroup` for a FIFO queue), or `sns` with an `arn`. |
+| `destination` | Yes | A `kind` and its `settings`: `http` with a `url`, `sqs` with an `arn` (and a `messageGroup` for a FIFO queue), `sns` with an `arn`, or `handler` with the `name` of a handler that your own host registers in code. |
 | `signingSecretRefs` | For `http` | The name of one secret, or two while you replace it, each as `config:` and its name. Never the secret itself. |
 | `attributeFilter` | No | CloudEvents attributes the event must carry, each with exactly this value. Default: none. |
 | `maxAttempts` | No | Attempts before a delivery becomes a dead letter. Default: 10. |

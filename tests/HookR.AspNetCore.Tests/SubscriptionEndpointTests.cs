@@ -107,6 +107,18 @@ public sealed class SubscriptionEndpointTests : IDisposable
         ((string?)body["destination"]!["settings"]!["arn"]).ShouldBe(QueueArn, "an ARN opens nothing, so it shows");
     }
 
+    [Fact]
+    public async Task Create_takes_a_handler_that_this_host_registers()
+    {
+        await using var app = await StartAsync();
+
+        using var response = await SendAsync(app, HttpMethod.Post, Route, Good("destination", """{"kind": "handler", "settings": {"name": "audit"}}"""));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        _store.Rows.ShouldHaveSingleItem().Destination.Settings.GetProperty("name").GetString().ShouldBe("audit");
+        (await ReadAsync(response))["destination"]!.ToJsonString().ShouldBe("""{"kind":"handler","settings":{"name":"audit"}}""", "a name opens nothing, so it shows");
+    }
+
     // The field the caller sends, its value, and the field the answer names.
     public static TheoryData<string, string, string> Refusals() => new()
     {
@@ -123,7 +135,7 @@ public sealed class SubscriptionEndpointTests : IDisposable
         { "attributeFilter", "{\"resourceversion\": \"\\u0000\"}", "attributeFilter" },
         { "destination", "{}", "destination.kind" },
         { "destination", "{\"kind\": \"kafka\", \"settings\": {}}", "destination.kind" },
-        { "destination", "{\"kind\": \"handler\", \"settings\": {\"name\": \"audit\"}}", "destination.kind" },
+        { "destination", "{\"kind\": \"handler\", \"settings\": {\"name\": \"do-not-show-7b1e\"}}", "destination" },
         { "destination", "{\"kind\": \"sqs2\", \"settings\": {}}", "destination.kind" },
         { "destination", "{\"kind\": \"http\"}", "destination" },
         { "destination", "{\"kind\": \"http\", \"settings\": {\"url\": \"http://public.example/do-not-show-7b1e\"}}", "destination" },
@@ -202,7 +214,7 @@ public sealed class SubscriptionEndpointTests : IDisposable
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var errors = (await ReadAsync(response))["errors"]!.AsObject();
         errors.Select(error => error.Key).ShouldBe(["source", "eventTypePatterns", "destination.kind"], ignoreOrder: true);
-        ((string)errors["destination.kind"]![0]!).ShouldEndWith("this host can check and send to: http, sns, sqs.");
+        ((string)errors["destination.kind"]![0]!).ShouldEndWith("this host can check and send to: handler, http, sns, sqs.");
     }
 
     [Fact]
@@ -248,6 +260,7 @@ public sealed class SubscriptionEndpointTests : IDisposable
     [InlineData("""{"eventTypePatterns": ["push"]}""")]
     [InlineData("""{"attributeFilter": {"resourceversion": "3"}}""")]
     [InlineData("""{"destination": {"kind": "sns", "settings": {"arn": "arn:aws:sns:us-east-1:123456789012:orders"}}}""")]
+    [InlineData("""{"destination": {"kind": "handler", "settings": {"name": "audit"}}}""")]
     [InlineData("""{"signingSecretRefs": ["config:orders-2028", "config:orders-2027"]}""")]
     [InlineData("""{"maxAttempts": 4}""")]
     [InlineData("""{"maxAgeSeconds": 60}""")]
@@ -295,6 +308,20 @@ public sealed class SubscriptionEndpointTests : IDisposable
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         ((string)(await ReadAsync(response))["errors"]!["destination"]![0]!).ShouldBe("url is a masked one. Give the whole URL.");
         _store.Writes.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_subscription_whose_handler_is_gone_shows_no_settings_and_can_still_be_paused()
+    {
+        await using var app = await StartAsync();
+        var existing = Existing() with { Destination = new SubscriptionDestination("handler", JsonSerializer.SerializeToElement(new { name = Hidden })) };
+        _store.Rows.Add(existing);
+
+        using var response = await SendAsync(app, HttpMethod.Patch, $"{Route}/{existing.Id}", """{"paused": true}""");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await ReadAsync(response))["destination"]!.ToJsonString().ShouldBe("""{"kind":"handler","settings":{"name":"***"}}""");
+        _store.Rows.ShouldHaveSingleItem().Destination.ShouldBe(existing.Destination);
     }
 
     [Fact]
@@ -441,6 +468,7 @@ public sealed class SubscriptionEndpointTests : IDisposable
         builder.Services.AddHookRAwsSinks();
         builder.Services.AddHookROutboundSecrets(builder.Configuration);
         builder.Services.AddSingleton<IDestinationSink, HandlerSink>();
+        builder.Services.AddHookRHandler<AuditHandler>("audit");
         builder.Services.AddSingleton<IDestinationValidator>(new ValidatorWithNoSink());
         builder.Services.AddSingleton<DestinationSinkCatalog>();
         builder.Services.Configure<JwtBearerOptions>(HookRAdminExtensions.BearerScheme, options => options.BackchannelHttpHandler = _issuer);
@@ -451,6 +479,11 @@ public sealed class SubscriptionEndpointTests : IDisposable
         app.MapHookRAdmin();
         await app.StartAsync(Ct);
         return app;
+    }
+
+    private sealed class AuditHandler : IWebhookHandler
+    {
+        public Task HandleAsync(DestinationMessage message, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class MadeUpDns : IHostAddresses

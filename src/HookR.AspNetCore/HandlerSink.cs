@@ -1,5 +1,6 @@
 using System.Text.Json;
 using HookR.Core.Delivery;
+using HookR.Core.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HookR.AspNetCore;
@@ -14,7 +15,7 @@ public sealed class HandlerSink(IServiceScopeFactory scopeFactory) : IDestinatio
     /// <summary>The destination kind, as stored on a subscription.</summary>
     public const string DestinationKind = "handler";
 
-    private const string NameSetting = "name";
+    internal const string NameSetting = "name";
 
     /// <inheritdoc />
     public string Kind => DestinationKind;
@@ -41,10 +42,59 @@ public sealed class HandlerSink(IServiceScopeFactory scopeFactory) : IDestinatio
         }
     }
 
-    private static string? NameOf(JsonElement settings) =>
+    /// <summary>The handler a destination names; null when its settings name none.</summary>
+    internal static string? NameOf(JsonElement settings) =>
         settings.ValueKind == JsonValueKind.Object
         && settings.TryGetProperty(NameSetting, out var name)
         && name.ValueKind == JsonValueKind.String
             ? name.GetString()
             : null;
+}
+
+/// <summary>
+/// Checks a subscription to a <c>handler</c> destination before it is saved (card P-15b): its one setting names a handler
+/// that <see cref="HookRHandlerExtensions.AddHookRHandler{THandler}"/> registered in this host, by exact case.
+/// </summary>
+internal sealed class HandlerDestinationValidator(IServiceProviderIsKeyedService handlers) : IDestinationValidator
+{
+    private const string MaskText = "***";
+
+    /// <inheritdoc />
+    public string Kind => HandlerSink.DestinationKind;
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<string>> ValidateAsync(Subscription subscription, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(subscription);
+        IReadOnlyList<string> problems = Problem(subscription.Destination.Settings) is { } problem ? [problem] : [];
+        return Task.FromResult(problems);
+    }
+
+    /// <summary>
+    /// The destination as it is: the name of a handler opens nothing. Settings that are not valid show nothing, since any
+    /// part of them may be a secret someone put in the wrong place.
+    /// </summary>
+    /// <param name="destination">A destination of this kind.</param>
+    public SubscriptionDestination Mask(SubscriptionDestination destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return Problem(destination.Settings) is null
+            ? destination
+            : destination with { Settings = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [HandlerSink.NameSetting] = MaskText }) };
+    }
+
+    private string? Problem(JsonElement settings)
+    {
+        if (HandlerSink.NameOf(settings) is not { } name)
+        {
+            return "name is required, as text.";
+        }
+
+        if (settings.EnumerateObject().Any(setting => setting.Name != HandlerSink.NameSetting))
+        {
+            return "name is the only setting a handler destination has.";
+        }
+
+        return handlers.IsKeyedService(typeof(IWebhookHandler), name) ? null : "name is not a handler that this host's code registers.";
+    }
 }

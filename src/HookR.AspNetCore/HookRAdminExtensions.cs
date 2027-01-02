@@ -119,6 +119,9 @@ public static class HookRAdminExtensions
 
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, AdminCallLog>();
         services.TryAddScoped<AdminEndpoints>();
+
+        // Here and not beside HandlerSink, which the host adds itself. Without that sink the kind is refused all the same.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDestinationValidator, HandlerDestinationValidator>());
         services.TryAddScoped<SubscriptionRequestValidator>();
         services.TryAddScoped<SubscriptionEndpoints>();
         services.TryAddScoped<SubscriptionTestEndpoint>();
