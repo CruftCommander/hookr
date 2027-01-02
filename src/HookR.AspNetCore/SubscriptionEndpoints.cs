@@ -2,6 +2,7 @@ using System.Text.Json;
 using HookR.Core.Routing;
 using HookR.Core.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
 
 namespace HookR.AspNetCore;
 
@@ -25,8 +26,12 @@ public sealed record SubscriptionResponse(
 /// <summary>The answer to <c>GET /api/v1/subscriptions</c>, in the order the subscriptions were created.</summary>
 public sealed record SubscriptionListResponse(IReadOnlyList<SubscriptionResponse> Subscriptions);
 
-/// <summary>The handlers of the subscription routes (card P-15).</summary>
-internal sealed class SubscriptionEndpoints(ISubscriptionStore store, SubscriptionRequestValidator validator, TimeProvider timeProvider)
+/// <summary>
+/// The handlers of the subscription routes (card P-15). While the subscriptions come from a file (card P-18), the ones that
+/// write answer <c>409</c>, so the API and the file can't undo each other.
+/// </summary>
+internal sealed class SubscriptionEndpoints(
+    ISubscriptionStore store, SubscriptionRequestValidator validator, IOptions<SubscriptionFileOptions> file, TimeProvider timeProvider)
 {
     public const string Path = "/api/v1/subscriptions";
 
@@ -48,6 +53,11 @@ internal sealed class SubscriptionEndpoints(ISubscriptionStore store, Subscripti
 
     public async Task<IResult> CreateAsync(JsonElement body, CancellationToken cancellationToken)
     {
+        if (file.Value.IsSet)
+        {
+            return FromFile();
+        }
+
         var (request, errors) = SubscriptionRequestValidator.Read(body);
         if (errors.Count > 0)
         {
@@ -67,6 +77,11 @@ internal sealed class SubscriptionEndpoints(ISubscriptionStore store, Subscripti
 
     public async Task<IResult> ChangeAsync(Guid id, JsonElement body, CancellationToken cancellationToken)
     {
+        if (file.Value.IsSet)
+        {
+            return FromFile();
+        }
+
         var (request, errors) = SubscriptionRequestValidator.Read(body);
         if (errors.Count > 0)
         {
@@ -90,9 +105,15 @@ internal sealed class SubscriptionEndpoints(ISubscriptionStore store, Subscripti
     }
 
     public async Task<IResult> DeleteAsync(Guid id, CancellationToken cancellationToken) =>
-        await store.DeleteAsync(id, cancellationToken).ConfigureAwait(false) ? Results.NoContent() : NotFound();
+        file.Value.IsSet ? FromFile()
+        : await store.DeleteAsync(id, cancellationToken).ConfigureAwait(false) ? Results.NoContent() : NotFound();
 
     internal static IResult NotFound() => Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Subscription not found.");
+
+    private static IResult FromFile() => Results.Problem(
+        statusCode: StatusCodes.Status409Conflict,
+        title: "Subscriptions come from a file.",
+        detail: $"{SubscriptionFileOptions.SectionName}:{nameof(SubscriptionFileOptions.File)} is set. Change that file, then restart HookR.");
 
     private SubscriptionResponse Show(Subscription subscription) => new(
         subscription.Id,

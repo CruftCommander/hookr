@@ -122,7 +122,7 @@ public static class HookRAdminExtensions
 
         // Here and not beside HandlerSink, which the host adds itself. Without that sink the kind is refused all the same.
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IDestinationValidator, HandlerDestinationValidator>());
-        services.TryAddScoped<SubscriptionRequestValidator>();
+        services.TryAddSingleton<SubscriptionRequestValidator>();
         services.TryAddScoped<SubscriptionEndpoints>();
         services.TryAddScoped<SubscriptionTestEndpoint>();
         return services;

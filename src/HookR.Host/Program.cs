@@ -15,6 +15,7 @@ builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogL
 
 builder.Services.AddHookRIngest(builder.Configuration);
 builder.Services.AddHookRAdmin(builder.Configuration);
+builder.Services.AddHookRSubscriptionFile(builder.Configuration);
 
 // Delivery. Each destination kind this host serves adds one IDestinationSink; in-process handlers add themselves by
 // name with AddHookRHandler.
