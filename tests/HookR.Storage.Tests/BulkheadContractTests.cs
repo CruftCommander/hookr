@@ -14,6 +14,9 @@ public abstract partial class StorageContractTests
     /// <summary>Locks a destination's health row from another connection until the result is disposed.</summary>
     protected abstract Task<IAsyncDisposable> HoldDestinationLockAsync(string tenantId, string destinationKey);
 
+    /// <summary>Changes a destination's deliveries in a transaction that stays open until disposed, as a claim does.</summary>
+    protected abstract Task<IAsyncDisposable> HoldDeliveriesLockAsync(string tenantId, Guid subscriptionId);
+
     /// <summary>Sets a destination's own cap on its existing health row.</summary>
     protected abstract Task SetMaxConcurrencyAsync(string tenantId, string destinationKey, int? maxConcurrency);
 

@@ -158,7 +158,7 @@ One row per subscription (card P-05). [ADR 0008](adr/0008-subscriptions-routing-
 | `max_attempts` | `integer` | `int` | No | Retry policy: attempts before dead-lettering |
 | `max_age` | `interval` | `bigint` (seconds) | No | Retry policy: default 24 hours |
 | `paused` | `boolean` | `bit` | No | Paused rows stay unclaimed without spending attempts |
-| `signing_secret_refs` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Names of the outbound signing secrets, as JSON, never a secret; null until the card that signs outbound requests fills it |
+| `signing_secret_refs` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Names of the outbound signing secrets, as JSON, never a secret; null when there are none |
 | `deleted_at` | `timestamptz` | `datetimeoffset(6)` | Yes | Soft delete (database clock); the row stays because past deliveries refer to it |
 | `created_at`, `updated_at` | `timestamptz` | `datetimeoffset(6)` | No | Audit (application `TimeProvider`) |
 

@@ -17,7 +17,11 @@ public abstract partial class StorageContractTests
     public async Task Content_is_the_stored_event_with_the_deliverys_key_and_attempt()
     {
         var tenant = NewTenant();
-        var subscription = NewSubscription() with { Destination = Destination("""{"url": "https://example.com/hooks?a=1"}""") };
+        var subscription = NewSubscription() with
+        {
+            Destination = Destination("""{"url": "https://example.com/hooks?a=1"}"""),
+            SigningSecretRefs = ["config:orders-2027", "config:orders-2026"],
+        };
         await CreateSubscriptionStore(tenant).CreateAsync(subscription, Ct);
 
         // Bytes that are not text, so a payload that went through a string would come back changed.
@@ -36,6 +40,7 @@ public abstract partial class StorageContractTests
         message.IdempotencyKey.ShouldBe("replayed");
         message.Attempt.ShouldBe(3);
         message.Destination.Kind.ShouldBe("http");
+        message.SigningSecretRefs.ShouldBe(["config:orders-2027", "config:orders-2026"]);
         JsonElement.DeepEquals(message.Destination.Settings, subscription.Destination.Settings).ShouldBeTrue();
         message.Envelope.ToJson().ShouldBe(CloudEventEnvelope.From(inboxEvent).ToJson());
         message.Envelope.Data.ToArray().ShouldBe(inboxEvent.Payload.ToArray());
@@ -54,11 +59,13 @@ public abstract partial class StorageContractTests
         await ChangeSubscriptionAsync(tenant, subscription, s => s with
         {
             Destination = new SubscriptionDestination("handler", JsonSerializer.SerializeToElement(new { name = "audit" })),
+            SigningSecretRefs = ["config:audit"],
         });
 
         var after = (await reader.ReadAsync(delivery, Ct)).ShouldNotBeNull();
         after.Destination.Kind.ShouldBe("handler");
         after.Destination.Settings.GetProperty("name").GetString().ShouldBe("audit");
+        after.SigningSecretRefs.ShouldBe(["config:audit"]);
     }
 
     [Fact]

@@ -65,6 +65,14 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         return new HeldLock(context, transaction);
     }
 
+    protected override async Task<IAsyncDisposable> HoldDeliveriesLockAsync(string tenantId, Guid subscriptionId)
+    {
+        var context = new HookRDbContext(fixture.MigratorOptions());
+        var transaction = await context.Database.BeginTransactionAsync(Ct);
+        await context.Database.ExecuteSqlRawAsync("UPDATE outbox_deliveries SET updated_at = updated_at WHERE tenant_id = {0} AND subscription_id = {1}", [tenantId, subscriptionId], Ct);
+        return new HeldLock(context, transaction);
+    }
+
     protected override async Task SetMaxConcurrencyAsync(string tenantId, string destinationKey, int? maxConcurrency)
     {
         await using var context = new HookRDbContext(fixture.MigratorOptions());
@@ -127,12 +135,6 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         await using var context = new HookRDbContext(fixture.MigratorOptions());
         var row = await context.Subscriptions.SingleAsync(s => s.Id == id, Ct);
         return new StoredSubscription(row.TenantId, row.AttributeFilter, row.DestinationKey, row.SigningSecretRefs, row.DeletedAt);
-    }
-
-    protected override async Task SetSigningSecretRefsAsync(Guid id, string signingSecretRefs)
-    {
-        await using var context = new HookRDbContext(fixture.MigratorOptions());
-        await context.Subscriptions.Where(s => s.Id == id).ExecuteUpdateAsync(set => set.SetProperty(s => s.SigningSecretRefs, signingSecretRefs), Ct);
     }
 
     protected override ICardDataRejectionStore CreateRejectionStore() =>

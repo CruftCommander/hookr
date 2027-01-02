@@ -1,3 +1,5 @@
+using HookR.Core.Routing;
+
 namespace HookR.Core.Delivery;
 
 /// <summary>
@@ -12,15 +14,12 @@ public interface IOutboundSecretProvider
     /// </summary>
     const string UnavailableErrorCode = "secret_unavailable";
 
-    /// <summary>The most names one subscription may hold: the current secret and the one it is moving to or from.</summary>
-    const int MaximumReferences = 2;
-
     /// <summary>Resolves every name, or none.</summary>
     /// <param name="references">One name, or two while a secret is being replaced; the request is signed with each.</param>
     /// <param name="cancellationToken">Fires when the attempt times out or the dispatcher stops.</param>
     /// <returns>
     /// The keys, in the order of <paramref name="references"/>; or null when any name can't be resolved, when there is no
-    /// name, or when there are more than <see cref="MaximumReferences"/>. Never a shorter list.
+    /// name, or when there are more than <see cref="SigningSecretReference.MaximumCount"/>. Never a shorter list.
     /// </returns>
     ValueTask<IReadOnlyList<ReadOnlyMemory<byte>>?> ResolveAsync(IReadOnlyList<string> references, CancellationToken cancellationToken);
 }

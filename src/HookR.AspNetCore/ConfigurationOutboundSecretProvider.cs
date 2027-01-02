@@ -1,4 +1,5 @@
 using HookR.Core.Delivery;
+using HookR.Core.Routing;
 using HookR.Verifiers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,9 +15,6 @@ namespace HookR.AspNetCore;
 /// </summary>
 internal sealed class ConfigurationOutboundSecretProvider : IOutboundSecretProvider
 {
-    /// <summary>What a reference to a configured secret starts with, so another kind of store can have its own.</summary>
-    public const string ReferencePrefix = "config:";
-
     private static readonly ValueTask<IReadOnlyList<ReadOnlyMemory<byte>>?> Unavailable = new((IReadOnlyList<ReadOnlyMemory<byte>>?)null);
 
     private readonly Dictionary<string, ReadOnlyMemory<byte>> _keys;
@@ -27,7 +25,7 @@ internal sealed class ConfigurationOutboundSecretProvider : IOutboundSecretProvi
     {
         ArgumentNullException.ThrowIfNull(options);
         _keys = options.Value.Values.ToDictionary(
-            secret => ReferencePrefix + secret.Key,
+            secret => SigningSecretReference.ConfigurationPrefix + secret.Key,
             secret => (ReadOnlyMemory<byte>)StandardWebhooksSecret.Parse(secret.Value!),
             StringComparer.Ordinal);
     }
@@ -36,7 +34,7 @@ internal sealed class ConfigurationOutboundSecretProvider : IOutboundSecretProvi
     public ValueTask<IReadOnlyList<ReadOnlyMemory<byte>>?> ResolveAsync(IReadOnlyList<string> references, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(references);
-        if (references.Count is 0 or > IOutboundSecretProvider.MaximumReferences)
+        if (references.Count is 0 or > SigningSecretReference.MaximumCount)
         {
             return Unavailable;
         }
