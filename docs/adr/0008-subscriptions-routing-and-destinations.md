@@ -6,7 +6,7 @@ HookR stores events and can claim and retry deliveries, but nothing decides whic
 
 A subscription is the missing piece: it names a source, the events it wants from that source, and a destination. Saved subscriptions depend on the names and shapes below, so changing them later means rewriting stored rows. That makes this a design-review gate. This record adds types to `HookR.Core` and no behavior: the table, the matcher, the router, and the sinks each come with their own card.
 
-It builds on the event type names in [ADR 0006](0006-envelope-and-erasure-index.md), section 2, and on the `subscriptions` table in [`docs/schema.md`](../schema.md#subscriptions-m5).
+It builds on the event type names in [ADR 0006](0006-envelope-and-erasure-index.md), section 2, and on the `subscriptions` table in [`docs/schema.md`](../schema.md#subscriptions).
 
 ## Decision
 
@@ -154,7 +154,7 @@ This record settles none of these.
 
 ## Status
 
-Proposed. Accepted when this record merges after Jeff's review.
+Accepted.
 
 Answers [ADR 0003](0003-storage-schema-and-data-access.md), open question 6. Compared with the portfolio plan on December 30, 2026. Patterns by source and event type, the attribute filter, matching in the ingest transaction, the destination kinds, pause, soft delete, and a destination change that applies to the next attempt all agree. The comparison added the backfill rules in section 3, asynchronous validation, masking, and `ListAllAsync`. Section 6 differs from the plan on purpose. Open questions 2 and 3 are points where the plan leaves room.
 

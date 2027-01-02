@@ -1,6 +1,7 @@
 using HookR.Core.Delivery;
 using HookR.Storage.SqlServer.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 
 namespace HookR.Storage.SqlServer;
 
@@ -41,6 +42,18 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
     internal DbSet<SubjectKeyRow> SubjectKeys => Set<SubjectKeyRow>();
 
     internal DbSet<DestinationHealthRow> DestinationHealth => Set<DestinationHealthRow>();
+
+    internal DbSet<SubscriptionRow> Subscriptions => Set<SubscriptionRow>();
+
+    /// <inheritdoc />
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        ArgumentNullException.ThrowIfNull(configurationBuilder);
+
+        // Every index is declared below. Otherwise EF Core adds one for the outbox's foreign key to subscriptions, which
+        // every accepted event would pay for and nothing would read: a subscription's row is never deleted.
+        configurationBuilder.Conventions.Remove<ForeignKeyIndexConvention>();
+    }
 
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -98,6 +111,8 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
 
             outbox.HasOne<InboxEventRow>().WithMany().HasForeignKey(d => d.InboxEventId)
                 .HasConstraintName("fk_outbox_deliveries_inbox_events").OnDelete(DeleteBehavior.Restrict);
+            outbox.HasOne<SubscriptionRow>().WithMany().HasForeignKey(d => d.SubscriptionId)
+                .HasConstraintName("fk_outbox_deliveries_subscriptions").OnDelete(DeleteBehavior.Restrict);
 
             // Backs the foreign key, so deleting an inbox row (erasure, retention) never scans the outbox.
             outbox.HasIndex(d => d.InboxEventId).HasDatabaseName("ix_outbox_deliveries_inbox_event_fk");
@@ -164,6 +179,33 @@ public sealed class HookRDbContext(DbContextOptions<HookRDbContext> options) : D
             // A 64 plus 500 character key is past the 900-byte limit of a clustered key, so the key is nonclustered
             // (1,700 bytes) and the table clusters on the tenant, like the others.
             health.HasIndex(h => h.TenantId).IsClustered().HasDatabaseName("ix_destination_health_tenant");
+        });
+
+        modelBuilder.Entity<SubscriptionRow>(subscription =>
+        {
+            subscription.ToTable("subscriptions");
+            subscription.HasKey(s => s.Id).HasName("pk_subscriptions");
+            subscription.Property(s => s.Id).HasColumnName("id");
+            subscription.Property(s => s.TenantId).HasColumnName("tenant_id").HasMaxLength(64);
+            subscription.Property(s => s.Source).HasColumnName("source").HasMaxLength(100);
+            subscription.Property(s => s.EventTypePatterns).HasColumnName("event_type_patterns");
+            subscription.Property(s => s.AttributeFilter).HasColumnName("attribute_filter");
+            subscription.Property(s => s.Destination).HasColumnName("destination");
+            subscription.Property(s => s.DestinationKey).HasColumnName("destination_key").HasMaxLength(500);
+            subscription.Property(s => s.MaxAttempts).HasColumnName("max_attempts");
+
+            // SQL Server has no interval type, so the age is a number of whole seconds.
+            subscription.Property(s => s.MaxAge).HasColumnName("max_age")
+                .HasConversion(age => age.Ticks / TimeSpan.TicksPerSecond, seconds => new TimeSpan(seconds * TimeSpan.TicksPerSecond));
+            subscription.Property(s => s.Paused).HasColumnName("paused");
+            subscription.Property(s => s.SigningSecretRefs).HasColumnName("signing_secret_refs");
+            subscription.Property(s => s.DeletedAt).HasColumnName("deleted_at").HasPrecision(TimePrecision);
+            subscription.Property(s => s.CreatedAt).HasColumnName("created_at").HasPrecision(TimePrecision);
+            subscription.Property(s => s.UpdatedAt).HasColumnName("updated_at").HasPrecision(TimePrecision);
+
+            // The one read on the request path: a source's subscriptions, for every accepted event.
+            subscription.HasIndex(s => new { s.TenantId, s.Source })
+                .HasFilter("[deleted_at] IS NULL").HasDatabaseName("ix_subscriptions_source");
         });
     }
 }

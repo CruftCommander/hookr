@@ -191,7 +191,7 @@ public abstract partial class StorageContractTests
     {
         var tenant = NewTenant();
         var inboxEvent = NewEvent();
-        var subscriptions = Enumerable.Range(0, deliveries).Select(_ => Guid.CreateVersion7()).ToArray();
+        var subscriptions = await NewSubscriptionsAsync(tenant, deliveries);
         (await CreateInboxStoreFor(tenant).AcceptAsync(inboxEvent, subscriptions, Ct)).ShouldBe(AcceptResult.Accepted);
         return (tenant, inboxEvent.Id);
     }

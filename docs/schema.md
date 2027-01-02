@@ -50,7 +50,7 @@ One row per event per matching subscription, plus one row per event per replay. 
 | `id` | `uuid` | `uniqueidentifier` | No | Primary key |
 | `tenant_id` | `varchar(64)` | `nvarchar(64)` | No | Tenant; row-level security |
 | `inbox_event_id` | `uuid` | `uniqueidentifier` | No | The event delivered; foreign key to `inbox_events.id` |
-| `subscription_id` | `uuid` | `uniqueidentifier` | No | The subscription that matched; foreign key to `subscriptions.id` once M5 creates that table |
+| `subscription_id` | `uuid` | `uniqueidentifier` | No | The subscription that matched; foreign key to `subscriptions.id` |
 | `state` | `varchar(16)` | `varchar(16)` | No | `Pending`, `Leased`, `Delivered`, `Retrying`, `DeadLettered`, `Cancelled`, or `Erased`; a `CHECK` constraint lists them |
 | `attempt_count` | `integer` | `int` | No | Attempts made; each claim adds one before the attempt runs |
 | `next_attempt_at` | `timestamptz` | `datetimeoffset(6)` | No | Earliest claim time (database clock); a `Retry-After` value or the backoff lands here |
@@ -121,11 +121,7 @@ The erasure index ([ADR 0006](adr/0006-envelope-and-erasure-index.md)): one row 
 | `ix_subject_keys_inbox_event_fk` | `inbox_event_id` | Backs the foreign key |
 | `ix_subject_keys_created` | `tenant_id`, `created_at` | SQL Server only: the clustered index |
 
-## Tables later cards create
-
-These tables are designed now so the claim query has a known shape. Each arrives with the card that first uses it, through its own expand migration, and that card settles the open questions noted below.
-
-### `destination_health` (M4)
+## `destination_health` (M4)
 
 One row per destination: the circuit breaker (plan, Request flow, step 6) and the bulkhead (Patterns, item 2).
 
@@ -146,9 +142,9 @@ In M4 each subscription is its own destination: `destination_key` is the subscri
 
 The bulkhead (card M4-05) caps each destination's unexpired leases at `max_concurrency`, or at `HookR:Dispatcher:MaxConcurrencyPerDestination` (default 10) when it is null. The claim creates the destination's row if missing and locks it (`FOR UPDATE`, or `UPDLOCK` without `READPAST`) before it counts leases and claims rows, waiting for any claim, report, or probe that holds it, so claims for one destination are serialized and the cap holds across instances. Claims take these locks in key order, and half-open probes are taken last with skip-locked locks that never wait, so no lock holder waits on a claim and claims cannot deadlock. The lease count runs in its own statement after the lock, so it sees the leases of the claim whose commit released the lock.
 
-### `subscriptions` (M5)
+## `subscriptions`
 
-One row per subscription. [ADR 0008](adr/0008-subscriptions-routing-and-destinations.md) says how the patterns, the filter, and the destination work.
+One row per subscription (card P-05). [ADR 0008](adr/0008-subscriptions-routing-and-destinations.md) says how the patterns, the filter, and the destination work.
 
 | Column | PostgreSQL | SQL Server | Null | Purpose |
 | --- | --- | --- | --- | --- |
@@ -162,12 +158,18 @@ One row per subscription. [ADR 0008](adr/0008-subscriptions-routing-and-destinat
 | `max_attempts` | `integer` | `int` | No | Retry policy: attempts before dead-lettering |
 | `max_age` | `interval` | `bigint` (seconds) | No | Retry policy: default 24 hours |
 | `paused` | `boolean` | `bit` | No | Paused rows stay unclaimed without spending attempts |
-| `deleted_at` | `timestamptz` | `datetimeoffset(6)` | Yes | Soft delete; its pending and leased rows move to `Cancelled` |
+| `signing_secret_refs` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Names of the outbound signing secrets, as JSON, never a secret; null until the card that signs outbound requests fills it |
+| `deleted_at` | `timestamptz` | `datetimeoffset(6)` | Yes | Soft delete (database clock); the row stays because past deliveries refer to it |
 | `created_at`, `updated_at` | `timestamptz` | `datetimeoffset(6)` | No | Audit (application `TimeProvider`) |
 
-Index: `ix_subscriptions_source` on `tenant_id`, `source`, for rows that are not deleted; ingest reads it once per event.
+| Index | Columns | Kind |
+| --- | --- | --- |
+| Primary key | `id` | PostgreSQL: B-tree; SQL Server: clustered, because the table stays small |
+| `ix_subscriptions_source` | `tenant_id`, `source` where `deleted_at` is null | Partial (PostgreSQL) or filtered (SQL Server); ingest reads it once per event |
 
-The outbound signing secret is never stored here. For v0.1.0 a subscription holds only a reference to it, and the value comes from configuration ([ADR 0008](adr/0008-subscriptions-routing-and-destinations.md), decision 6). The card that creates this table adds the reference column.
+Deleting a subscription is one transaction. It locks the destination's `destination_health` row first, as every claim and circuit report does, then the subscription. It moves the subscription's `Pending`, `Leased`, `Retrying`, and `DeadLettered` rows to `Cancelled`, each with a new `claim_token`, so a running attempt cannot complete. Then it sets `deleted_at`. The row is never removed, so the outbox's foreign key needs no index of its own.
+
+The outbound signing secret is never stored here. For v0.1.0 `signing_secret_refs` holds only names, and the values come from configuration ([ADR 0008](adr/0008-subscriptions-routing-and-destinations.md), decision 6).
 
 ## Roles
 
@@ -176,9 +178,9 @@ PostgreSQL only in v0.1.0; [ADR 0004](adr/0004-tenant-isolation.md) has the reas
 | Role | Owns | May do |
 | --- | --- | --- |
 | `hookr_migrator` | Every table and `__EFMigrationsHistory` | Runs migrations; has `BYPASSRLS` |
-| `hookr_app` | Nothing | `SELECT, INSERT` on `inbox_events`, `card_data_rejections`, and `subject_keys`; `SELECT, INSERT, UPDATE` on `outbox_deliveries` and `destination_health`; no `DELETE`, no DDL, no `BYPASSRLS` |
+| `hookr_app` | Nothing | `SELECT, INSERT` on `inbox_events`, `card_data_rejections`, and `subject_keys`; `SELECT, INSERT, UPDATE` on `outbox_deliveries`, `destination_health`, and `subscriptions`; no `DELETE`, no DDL, no `BYPASSRLS` |
 
-`src/HookR.Storage.Postgres/Roles/create-roles.sql` creates both roles; migration `AppRoleGrants` grants the table rights, and each later table's migration grants its own (`SubjectKeys`, `DestinationHealth`).
+`src/HookR.Storage.Postgres/Roles/create-roles.sql` creates both roles; migration `AppRoleGrants` grants the table rights, and each later table's migration grants its own (`SubjectKeys`, `DestinationHealth`, `Subscriptions`).
 
 ## Diagram
 
@@ -186,7 +188,7 @@ PostgreSQL only in v0.1.0; [ADR 0004](adr/0004-tenant-isolation.md) has the reas
 erDiagram
     inbox_events ||--o{ outbox_deliveries : "delivered as"
     inbox_events ||--o{ subject_keys : "erasure index"
-    subscriptions ||--o{ outbox_deliveries : "matched by (FK from M5)"
+    subscriptions ||--o{ outbox_deliveries : "matched by"
     subscriptions }o--|| destination_health : "sends to"
     inbox_events {
         uuid id PK
@@ -198,7 +200,7 @@ erDiagram
     outbox_deliveries {
         uuid id PK
         uuid inbox_event_id FK
-        uuid subscription_id
+        uuid subscription_id FK
         varchar state
         uuid claim_token
     }

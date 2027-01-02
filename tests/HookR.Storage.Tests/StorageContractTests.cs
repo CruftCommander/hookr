@@ -59,9 +59,10 @@ public abstract partial class StorageContractTests
     [Fact]
     public async Task A_failure_after_the_inbox_insert_leaves_no_erasure_index_rows()
     {
+        var subscriptions = await NewSubscriptionsAsync(TenantId, 1);
         var inboxEvent = NewEvent() with { SubjectKeys = [new SubjectKey(RandomNumberGenerator.GetBytes(32), 1)] };
 
-        await Should.ThrowAsync<Exception>(() => CreateInboxStore(failOutboxInsert: true).AcceptAsync(inboxEvent, [Guid.CreateVersion7()], CancellationToken.None));
+        await Should.ThrowAsync<Exception>(() => CreateInboxStore(failOutboxInsert: true).AcceptAsync(inboxEvent, subscriptions, CancellationToken.None));
 
         (await ReadSubjectKeysAsync(inboxEvent.Id)).ShouldBeEmpty();
     }
@@ -81,7 +82,7 @@ public abstract partial class StorageContractTests
     public async Task Accept_writes_the_inbox_row_and_one_pending_outbox_row_per_subscription()
     {
         var inboxEvent = NewEvent();
-        Guid[] subscriptions = [Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7()];
+        var subscriptions = await NewSubscriptionsAsync(TenantId, 3);
 
         var result = await CreateInboxStore().AcceptAsync(inboxEvent, subscriptions, CancellationToken.None);
 
@@ -115,10 +116,11 @@ public abstract partial class StorageContractTests
     {
         var store = CreateInboxStore();
         var first = NewEvent();
-        await store.AcceptAsync(first, [Guid.CreateVersion7()], CancellationToken.None);
+        var subscriptions = await NewSubscriptionsAsync(TenantId, 1);
+        await store.AcceptAsync(first, subscriptions, CancellationToken.None);
         var repeat = NewEvent() with { DedupKey = first.DedupKey };
 
-        var result = await store.AcceptAsync(repeat, [Guid.CreateVersion7()], CancellationToken.None);
+        var result = await store.AcceptAsync(repeat, subscriptions, CancellationToken.None);
 
         result.ShouldBe(AcceptResult.Duplicate);
         (await CountInboxRowsAsync(repeat.Id)).ShouldBe(0);
@@ -134,7 +136,7 @@ public abstract partial class StorageContractTests
         await store.AcceptAsync(first, [], CancellationToken.None);
         var resent = NewEvent() with { SecondaryDedupKey = first.SecondaryDedupKey };
 
-        var result = await store.AcceptAsync(resent, [Guid.CreateVersion7()], CancellationToken.None);
+        var result = await store.AcceptAsync(resent, await NewSubscriptionsAsync(TenantId, 1), CancellationToken.None);
 
         result.ShouldBe(AcceptResult.Duplicate);
         (await CountInboxRowsAsync(resent.Id)).ShouldBe(0);
@@ -169,9 +171,10 @@ public abstract partial class StorageContractTests
     public async Task A_failure_after_the_inbox_insert_leaves_no_rows()
     {
         var inboxEvent = NewEvent();
+        var subscriptions = await NewSubscriptionsAsync(TenantId, 1);
 
         await Should.ThrowAsync<Exception>(
-            () => CreateInboxStore(failOutboxInsert: true).AcceptAsync(inboxEvent, [Guid.CreateVersion7()], CancellationToken.None));
+            () => CreateInboxStore(failOutboxInsert: true).AcceptAsync(inboxEvent, subscriptions, CancellationToken.None));
 
         (await CountInboxRowsAsync(inboxEvent.Id)).ShouldBe(0);
         (await ReadOutboxRowsAsync(inboxEvent.Id)).ShouldBeEmpty();
