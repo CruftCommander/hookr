@@ -137,6 +137,29 @@ public abstract partial class StorageContractTests
     }
 
     [Fact]
+    public async Task Requeue_skips_a_dead_letter_that_another_transaction_holds_instead_of_waiting()
+    {
+        // A requeue changes many rows. If it waited for one while it held others, it could deadlock with a delete or
+        // another requeue that took them in a different order.
+        var (tenant, eventId) = await SeedAsync(deliveries: 2);
+        var store = CreateOutboxStore(tenant);
+        foreach (var claim in await store.ClaimAsync(2, LongLease, NoCap, Ct))
+        {
+            (await store.CompleteAsync(claim.Id, claim.ClaimToken!.Value, new(DeliveryState.DeadLettered, null, "http_500"), Ct)).ShouldBeTrue();
+        }
+
+        var recovery = CreateRecoveryStore(tenant);
+        var held = (await ReadOutboxRowsAsync(tenant, eventId))[0];
+        await using (await HoldDeliveriesLockAsync(tenant, held.SubscriptionId))
+        {
+            (await recovery.RequeueAsync(new DeadLetterFilter(), Ct).WaitAsync(Patience, Ct)).ShouldBe(1);
+        }
+
+        (await ReadOutboxRowsAsync(tenant, eventId)).Single(row => row.State == DeliveryState.DeadLettered).Id.ShouldBe(held.Id);
+        (await recovery.RequeueAsync(new DeadLetterFilter(), Ct)).ShouldBe(1);
+    }
+
+    [Fact]
     public async Task Requeue_moves_only_dead_letters_to_pending_resets_attempts_and_keeps_the_idempotency_key()
     {
         var (tenant, inboxEventId, deadLetters) = await SeedDeadLettersAsync();

@@ -8,15 +8,15 @@ namespace HookR.Sinks.Http.Tests;
 /// <summary>What a subscription to an HTTP destination may hold, and what the admin API may show of it (card P-11).</summary>
 public sealed class HttpDestinationValidatorTests
 {
-    private readonly HttpDestinationValidator _validator = new();
+    private readonly HttpDestinationValidator _validator = new(FakeNetwork.Connector(dns: new() { ["*"] = ["93.184.215.14"] }));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
     [InlineData("https://example.com")]
     [InlineData("https://example.com/hooks/in?a=1&b=2")]
-    [InlineData("https://orders.internal:8443/in")]
-    [InlineData("https://192.0.2.10/in")]
+    [InlineData("https://example.com:8443/in")]
+    [InlineData("https://93.184.215.14/in")]
     public async Task An_https_url_with_a_named_secret_is_valid(string url)
     {
         (await ProblemsAsync(new { url })).ShouldBeEmpty();

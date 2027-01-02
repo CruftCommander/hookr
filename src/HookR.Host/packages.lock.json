@@ -39,6 +39,12 @@
           "Polly.Core": "[8.9.1, )"
         }
       },
+      "hookr.sinks.http": {
+        "type": "Project",
+        "dependencies": {
+          "HookR.Core": "[1.0.0, )"
+        }
+      },
       "hookr.storage.postgres": {
         "type": "Project",
         "dependencies": {

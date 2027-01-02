@@ -1,23 +1,31 @@
+using System.Net.Sockets;
 using System.Text.Json;
 using HookR.Core.Delivery;
 using HookR.Core.Routing;
 
 namespace HookR.Sinks.Http;
 
-/// <summary>Checks a subscription to an <c>http</c> destination before it is saved, and masks its URL (card P-11).</summary>
-internal sealed class HttpDestinationValidator : IDestinationValidator
+/// <summary>
+/// Checks a subscription to an <c>http</c> destination before it is saved, and masks its URL (cards P-11 and P-12). Its
+/// address check is an early error only: the one that protects runs on every connection.
+/// </summary>
+internal sealed class HttpDestinationValidator(DestinationConnector connector) : IDestinationValidator
 {
     /// <inheritdoc />
     public string Kind => HttpDestination.Kind;
 
     /// <inheritdoc />
-    public Task<IReadOnlyList<string>> ValidateAsync(Subscription subscription, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>> ValidateAsync(Subscription subscription, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(subscription);
         var problems = new List<string>();
-        if (HttpDestination.Read(subscription.Destination.Settings, out _) is { } problem)
+        if (HttpDestination.Read(subscription.Destination.Settings, out var url) is { } problem)
         {
             problems.Add(problem);
+        }
+        else if (await AddressProblemAsync(url!, cancellationToken).ConfigureAwait(false) is { } addressProblem)
+        {
+            problems.Add(addressProblem);
         }
 
         if (subscription.SigningSecretRefs.Count == 0)
@@ -29,7 +37,7 @@ internal sealed class HttpDestinationValidator : IDestinationValidator
             problems.Add(secretProblem);
         }
 
-        return Task.FromResult<IReadOnlyList<string>>(problems);
+        return problems;
     }
 
     /// <inheritdoc />
@@ -42,5 +50,20 @@ internal sealed class HttpDestinationValidator : IDestinationValidator
             ? $"{url!.GetLeftPart(UriPartial.Authority)}/{HttpDestination.MaskText}"
             : HttpDestination.MaskText;
         return new SubscriptionDestination(destination.Kind, JsonSerializer.SerializeToElement(new Dictionary<string, string> { [HttpDestination.UrlSetting] = masked }));
+    }
+
+    // Neither message says what the name resolved to, which would let a caller map the network.
+    private async Task<string?> AddressProblemAsync(Uri url, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await connector.ResolveAllowedAsync(url.IdnHost, url.Port, cancellationToken).ConfigureAwait(false) is null
+                ? "url leads to an address that HookR may not deliver to. An internal service must be listed in the deployment's configuration."
+                : null;
+        }
+        catch (SocketException)
+        {
+            return "url has a host that could not be looked up.";
+        }
     }
 }
