@@ -1,7 +1,10 @@
 using System.Text.Json;
+using HookR.Core.Storage;
+using HookR.Storage.Postgres;
 using HookR.Storage.Tests;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -37,6 +40,11 @@ public sealed class IngestFixture : IAsyncLifetime
     public byte[] StandardKey { get; } = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
 
     public byte[] SubjectKey { get; } = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+
+    /// <summary>A subscription store on the host's own registrations, for the tenant the host serves.</summary>
+    public ISubscriptionStore Subscriptions => new PostgresSubscriptionStore(
+        Factory.Services.GetRequiredService<IDbContextFactory<HookRDbContext>>(),
+        Factory.Services.GetRequiredService<ITenantDatabaseResolver>());
 
     /// <summary>Every event the host handed to the inbox store, so a test can inspect the envelope it built.</summary>
     public CapturingInboxStore Captured { get; private set; } = null!;

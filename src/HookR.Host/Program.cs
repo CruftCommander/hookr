@@ -17,6 +17,7 @@ builder.Services.AddDbContextFactory<HookRDbContext>((services, options) =>
 builder.Services.AddSingleton<ITenantDatabaseResolver>(services => new SingleTenantDatabaseResolver(
     new TenantDatabase(services.GetRequiredService<IConfiguration>()["HookR:TenantId"] ?? "default", "HookR")));
 builder.Services.AddSingleton<IInboxStore, PostgresInboxStore>();
+builder.Services.AddSingleton<ISubscriptionReader, PostgresSubscriptionStore>();
 builder.Services.AddSingleton<ICardDataRejectionStore, PostgresCardDataRejectionStore>();
 builder.Services.AddSingleton<IDeliveryRecoveryStore, PostgresDeliveryRecoveryStore>();
 
