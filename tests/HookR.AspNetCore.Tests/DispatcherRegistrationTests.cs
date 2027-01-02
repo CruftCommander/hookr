@@ -9,7 +9,7 @@ using Shouldly;
 
 namespace HookR.AspNetCore.Tests;
 
-/// <summary>The dispatcher's startup validation and background loop (card M4-02).</summary>
+/// <summary>The dispatcher's startup validation and background loop (card M4-02), and the sweep's (card P-08).</summary>
 public sealed class DispatcherRegistrationTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -111,21 +111,119 @@ public sealed class DispatcherRegistrationTests
         service.ExecuteTask!.IsCompletedSuccessfully.ShouldBeTrue();
     }
 
+    [Fact]
+    public void Startup_fails_for_a_sweep_interval_of_zero()
+    {
+        var error = Should.Throw<OptionsValidationException>(() => ValidateStartup(new Dictionary<string, string?>
+        {
+            ["HookR:Dispatcher:SweepInterval"] = "00:00:00",
+        }));
+
+        error.Message.ShouldContain("HookR:Dispatcher:SweepInterval must be greater than zero.");
+        new DispatcherOptions().SweepInterval.ShouldBe(TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task The_sweep_runs_again_at_once_after_a_full_pass_and_survives_a_failed_one()
+    {
+        var sweep = new ScriptedSweepStore(
+            () => new SweepResult(OutboxSweepService.BatchSize, 0),
+            () => new SweepResult(2, 1),
+            () => throw new InvalidOperationException("database unavailable"),
+            () => new SweepResult(0, 0));
+        var logs = new CapturingLoggerProvider();
+        using var provider = Build(
+            new Dictionary<string, string?> { ["HookR:Dispatcher:SweepInterval"] = "00:00:00.010" }, new QueueStore(), new CountingSink(), logs, sweep);
+        var service = provider.GetServices<IHostedService>().OfType<OutboxSweepService>().Single();
+
+        await service.StartAsync(Ct);
+        await sweep.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await service.StopAsync(Ct);
+
+        service.ExecuteTask!.IsCompletedSuccessfully.ShouldBeTrue();
+        sweep.AskedFor.ShouldAllBe(count => count == 500);
+        var passes = logs.Entries.Where(entry => entry.Text.StartsWith("Sweep pass", StringComparison.Ordinal)).ToList();
+        passes.Count.ShouldBe(3, "a pass that ended nothing is not logged");
+        passes[0].Text.ShouldStartWith("Sweep pass: dead-lettered 500 past their maximum age, cancelled 0");
+        passes[1].Text.ShouldStartWith("Sweep pass: dead-lettered 2 past their maximum age, cancelled 1");
+        passes[2].Level.ShouldBe(LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task After_a_full_pass_the_sweep_does_not_wait_and_stopping_ends_its_wait()
+    {
+        // The interval is an hour, so the second pass can only come from the first one being full.
+        var sweep = new ScriptedSweepStore(() => new SweepResult(OutboxSweepService.BatchSize, 0), () => new SweepResult(1, 0));
+        using var provider = Build(
+            new Dictionary<string, string?> { ["HookR:Dispatcher:SweepInterval"] = "01:00:00" }, new QueueStore(), new CountingSink(), sweep: sweep);
+        var service = provider.GetServices<IHostedService>().OfType<OutboxSweepService>().Single();
+
+        await service.StartAsync(Ct);
+        await sweep.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await service.StopAsync(Ct);
+
+        sweep.AskedFor.Count.ShouldBe(2);
+        service.ExecuteTask!.IsCompletedSuccessfully.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Stopping_mid_sweep_ends_the_service_without_an_error()
+    {
+        var sweep = new ScriptedSweepStore { Block = true };
+        using var provider = Build(new Dictionary<string, string?>(), new QueueStore(), new CountingSink(), sweep: sweep);
+        var service = provider.GetServices<IHostedService>().OfType<OutboxSweepService>().Single();
+
+        await service.StartAsync(Ct);
+        await sweep.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await service.StopAsync(Ct);
+
+        service.ExecuteTask!.IsCompletedSuccessfully.ShouldBeTrue();
+    }
+
     private static void ValidateStartup(IDictionary<string, string?> settings)
     {
         using var provider = Build(settings, new QueueStore(), new CountingSink());
         provider.GetRequiredService<IStartupValidator>().Validate();
     }
 
-    private static ServiceProvider Build(IDictionary<string, string?> settings, IOutboxStore store, IDeliverySink sink, CapturingLoggerProvider? logs = null)
+    private static ServiceProvider Build(IDictionary<string, string?> settings, IOutboxStore store, IDeliverySink sink, CapturingLoggerProvider? logs = null, ScriptedSweepStore? sweep = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var services = new ServiceCollection();
         services.AddLogging(logging => logging.AddProvider(logs ?? new CapturingLoggerProvider()));
         services.AddSingleton(store);
         services.AddSingleton(sink);
+        services.AddSingleton<IOutboxSweepStore>(sweep ?? new ScriptedSweepStore());
         services.AddHookRDispatcher(configuration);
         return services.BuildServiceProvider();
+    }
+
+    /// <summary>Plays back one result for each pass, then finds nothing.</summary>
+    private sealed class ScriptedSweepStore(params Func<SweepResult>[] passes) : IOutboxSweepStore
+    {
+        private readonly Queue<Func<SweepResult>> _passes = new(passes);
+
+        public bool Block { get; init; }
+
+        public List<int> AskedFor { get; } = [];
+
+        public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<SweepResult> SweepAsync(int maxCount, CancellationToken cancellationToken)
+        {
+            AskedFor.Add(maxCount);
+            if (_passes.Count <= 1)
+            {
+                Finished.TrySetResult();
+            }
+
+            if (Block)
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            return _passes.TryDequeue(out var pass) ? pass() : new SweepResult(0, 0);
+        }
     }
 
     private sealed class CountingSink : IDeliverySink
