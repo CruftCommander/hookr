@@ -69,6 +69,7 @@ Accepted.
 - **Every internal destination needs an entry, and a restart.** The error `blocked_address` on a delivery means that the entry is missing or the name resolves somewhere unexpected.
 - **Azure's platform address `168.63.129.16` isn't blocked.** It's a public address that Azure answers inside its own networks, so no registry lists it. HookR's queue destinations are on AWS, so that is where it's expected to run. A deployment on Azure should block it in the network.
 - **The check knows the address, not what is behind it.** A public address that forwards to a private service passes. So does another name for the database that appears after startup, if it's listed.
+- **A Host that reaches its database through a local socket can't list anything.** The socket has no address to compare, and the same database may also answer on a port. Connect by host name instead.
 - **The database is compared at startup only.** If its address changes later, a listed range may cover it until the next restart.
 - **Startup needs DNS when something is listed on the database's port, or as a range.** If the database's name can't be looked up then, startup fails.
 - **A range is a wide door.** It allows every port of every address in it, for anyone who can save a subscription. Prefer pairs.

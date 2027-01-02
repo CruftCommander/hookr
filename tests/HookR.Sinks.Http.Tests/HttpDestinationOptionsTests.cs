@@ -40,9 +40,11 @@ public sealed class HttpDestinationOptionsTests
     [InlineData("orders internal:8443")]
     [InlineData("fd12::9:8443")]            // without brackets, the port could be part of the address
     [InlineData("10.0.0.0/8:443")]
+    [InlineData("[orders.internal:8443")]
     [InlineData("")]
-    public void A_malformed_pair_fails_startup(string pair) =>
-        Problems(pairs: [pair]).ShouldHaveSingleItem().ShouldContain("is not a host and a port");
+    [InlineData(null)]
+    public void A_malformed_pair_fails_startup(string? pair) =>
+        Problems(pairs: [pair!]).ShouldHaveSingleItem().ShouldContain("is not a host and a port");
 
     [Theory]
     [InlineData("169.254.169.254:80")]
@@ -100,6 +102,7 @@ public sealed class HttpDestinationOptionsTests
     public void When_the_database_cannot_be_looked_up_an_entry_that_needs_it_fails_and_others_pass()
     {
         Problems(pairs: ["10.0.0.5:5432"], database: "gone.internal").ShouldHaveSingleItem().ShouldContain("could not be looked up");
+        Problems(pairs: ["10.0.0.5:5432"], database: "not a host").ShouldHaveSingleItem().ShouldContain("could not be looked up");
         Problems(networks: ["10.20.0.0/16"], allowRanges: true, database: "gone.internal").ShouldHaveSingleItem().ShouldContain("could not be looked up");
         Problems(pairs: ["orders.internal:8443"], database: "gone.internal").ShouldBeEmpty();
         Problems(database: "gone.internal").ShouldBeEmpty();

@@ -115,6 +115,25 @@ public sealed class SsrfGuardTests
     }
 
     [Fact]
+    public async Task A_host_that_is_not_a_host_name_is_refused_without_a_lookup()
+    {
+        var network = new FakeNetwork(new() { ["*"] = [["93.184.215.14"]] });
+
+        (await FakeNetwork.Connector(network).ResolveAllowedAsync("not a host", 443, Ct)).ShouldBeNull();
+
+        network.Lookups.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task The_real_resolver_returns_an_address_as_itself_and_looks_a_name_up()
+    {
+        var resolver = new SystemHostAddresses();
+
+        (await resolver.ResolveAsync("10.0.0.5", Ct)).ShouldBe([System.Net.IPAddress.Parse("10.0.0.5")]);
+        (await resolver.ResolveAsync("localhost", Ct)).ShouldAllBe(address => System.Net.IPAddress.IsLoopback(address));
+    }
+
+    [Fact]
     public async Task A_redirect_to_a_private_address_is_not_followed()
     {
         await using var server = await HttpsServer.StartAsync(Ct);

@@ -70,6 +70,20 @@ public sealed class HttpDeliveryTests(IngestFixture fixture) : IClassFixture<Ing
         Should.Throw<OptionsValidationException>(() => host.Server).Message.ShouldContain("is HookR's own database");
     }
 
+    [Theory]
+    [InlineData("/var/run/postgresql")]
+    [InlineData("@hookr")]
+    public async Task The_host_refuses_a_list_when_its_database_is_a_local_socket(string socket)
+    {
+        await using var host = fixture.Create(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:HookR"] = new NpgsqlConnectionStringBuilder(fixture.Database.ConnectionString) { Host = socket }.ConnectionString,
+            ["HookR:Http:AllowedDestinations:0"] = "orders.internal:8443",
+        });
+
+        Should.Throw<OptionsValidationException>(() => host.Server).Message.ShouldContain("did not say where its database is");
+    }
+
     private async Task<(DeliveryRow Row, string Body)> DeliverAsync(HttpsServer server, byte[] key, bool listed)
     {
         var eventType = "t_" + UniqueToken.New();

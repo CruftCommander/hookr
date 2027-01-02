@@ -27,7 +27,8 @@ builder.Services.AddHookRHttpSink().Configure<IConfiguration>((options, configur
     configuration.GetSection(HttpDestinationOptions.SectionName).Bind(options);
 
     // So startup can refuse an allowlist entry that would let a delivery reach HookR's own database. Npgsql takes several
-    // servers, separated by commas. One that starts with / or @ is a local socket, which no delivery can reach.
+    // servers, separated by commas. One that starts with / or @ is a local socket, with no address to compare. With no
+    // other server named, startup refuses any list, because the same database may also answer on a port.
     var database = new NpgsqlConnectionStringBuilder(configuration.GetConnectionString("HookR"));
     var servers = (database.Host ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     foreach (var server in servers.Where(server => server[0] is not ('/' or '@')))
