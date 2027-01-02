@@ -14,7 +14,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Warning);
 
 builder.Services.AddHookRIngest(builder.Configuration);
-builder.Services.AddHookRAdmin(); // TODO(M5): the admin routes deny everyone until OIDC bearer auth lands
+builder.Services.AddHookRAdmin(builder.Configuration);
 
 // Delivery. Each destination kind this host serves adds one IDestinationSink; in-process handlers add themselves by
 // name with AddHookRHandler.

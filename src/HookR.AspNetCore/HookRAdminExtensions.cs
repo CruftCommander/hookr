@@ -1,9 +1,14 @@
+using System.Security.Claims;
 using System.Text.Encodings.Web;
 using HookR.Core.Storage;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -11,56 +16,163 @@ using Microsoft.Extensions.Options;
 
 namespace HookR.AspNetCore;
 
+/// <summary>The scopes an admin token can carry, in <c>scope</c> or <c>scp</c> (ADR 0010).</summary>
+public static class AdminScopes
+{
+    /// <summary>Read events, deliveries, dead letters, and statistics.</summary>
+    public const string EventsRead = "events:read";
+
+    /// <summary>Replay events and requeue dead letters.</summary>
+    public const string EventsReplay = "events:replay";
+
+    /// <summary>Read subscriptions.</summary>
+    public const string SubscriptionsRead = "subscriptions:read";
+
+    /// <summary>Create, change, and delete subscriptions.</summary>
+    public const string SubscriptionsWrite = "subscriptions:write";
+
+    /// <summary>Erase the stored data of one subject.</summary>
+    public const string DataErase = "data:erase";
+
+    /// <summary>Read the audit log.</summary>
+    public const string AuditRead = "audit:read";
+
+    /// <summary>Replay with new idempotency keys, for a subscriber that lost its state.</summary>
+    public const string EventsRebuild = "events:rebuild";
+
+    internal static readonly string[] All =
+        [EventsRead, EventsReplay, SubscriptionsRead, SubscriptionsWrite, DataErase, AuditRead, EventsRebuild];
+
+    /// <summary>The name of the authorization policy that asks for <paramref name="scope"/>.</summary>
+    internal static string Policy(string scope) => $"{HookRAdminExtensions.AdminPolicy}:{scope}";
+
+    /// <summary>Whether a token carries the scope: one claim with names between spaces, or a claim for each name.</summary>
+    internal static bool Has(ClaimsPrincipal user, string scope) =>
+        user.Claims.Any(claim => claim.Type is "scope" or "scp" && claim.Value.Split(' ').Contains(scope, StringComparer.Ordinal));
+}
+
 /// <summary>
-/// Registers and maps the admin API's recovery routes under <c>/api/v1</c> (card M4-06): replay of one event and bulk
-/// requeue of dead letters. Every route requires <see cref="AdminPolicy"/>.
+/// Registers and maps the admin API under <c>/api/v1</c>: replay of one event and bulk requeue of dead letters (card
+/// M4-06), and the sign-in that guards them (card P-14, ADR 0010). Every route requires a valid token and its own scope.
 /// </summary>
 public static class HookRAdminExtensions
 {
     /// <summary>
-    /// The authorization policy every admin route requires. TODO(M5): replace the placeholder with the OIDC bearer
-    /// policy and per-route scopes. Until then it requires an authenticated user from <see cref="PlaceholderScheme"/>,
-    /// which never authenticates anyone, so every admin route answers <c>401</c>. Only a test host replaces it.
+    /// The authorization policy of the whole group: a valid token. Each route asks for one of <see cref="AdminScopes"/>
+    /// as well.
     /// </summary>
     public const string AdminPolicy = "HookR.Admin";
 
-    /// <summary>The placeholder authentication scheme behind <see cref="AdminPolicy"/>. TODO(M5): remove.</summary>
-    public const string PlaceholderScheme = "HookR.Placeholder";
+    /// <summary>The scheme every admin policy names. It forwards to one of the two below.</summary>
+    internal const string AdminScheme = "HookR.Admin";
+
+    /// <summary>Checks a bearer token. Used when <c>HookR:Admin</c> is configured.</summary>
+    internal const string BearerScheme = "HookR.Admin.Bearer";
+
+    /// <summary>Authenticates no one. Used when <c>HookR:Admin</c> is not configured.</summary>
+    internal const string DenyAllScheme = "HookR.Admin.DenyAll";
 
     /// <summary>
-    /// Adds the admin API's services and its placeholder deny-all authorization. The host must also register an
-    /// <see cref="IDeliveryRecoveryStore"/>.
+    /// Adds the admin API's services and its sign-in, bound from <c>HookR:Admin:Issuer</c> and
+    /// <c>HookR:Admin:Audience</c> and validated at startup. With neither set, every admin route answers <c>401</c>. The
+    /// host must also register an <see cref="IDeliveryRecoveryStore"/>.
     /// </summary>
-    public static IServiceCollection AddHookRAdmin(this IServiceCollection services)
+    /// <param name="services">The host's services.</param>
+    /// <param name="configuration">The host's configuration.</param>
+    /// <returns>The same services.</returns>
+    public static IServiceCollection AddHookRAdmin(this IServiceCollection services, IConfiguration configuration)
     {
+        ArgumentNullException.ThrowIfNull(configuration);
+
         services.TryAddSingleton(TimeProvider.System);
         services.AddProblemDetails();
+        services.AddOptions<AdminAuthOptions>().Bind(configuration.GetSection(AdminAuthOptions.SectionName)).ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AdminAuthOptions>, AdminAuthOptionsValidator>());
+        services.AddHostedService<AdminSignInNotice>();
+
+        // The setups come after the schemes, so they have the last word on the schemes' options.
         services.AddAuthentication()
-            .AddScheme<AuthenticationSchemeOptions, DenyAllAuthenticationHandler>(PlaceholderScheme, displayName: null, configureOptions: null);
-        services.AddAuthorizationBuilder()
-            .AddPolicy(AdminPolicy, policy => policy.AddAuthenticationSchemes(PlaceholderScheme).RequireAuthenticatedUser());
+            .AddPolicyScheme(AdminScheme, displayName: null, _ => { })
+            .AddJwtBearer(BearerScheme, _ => { })
+            .AddScheme<AuthenticationSchemeOptions, DenyAllAuthenticationHandler>(DenyAllScheme, displayName: null, configureOptions: null);
+        services.AddOptions<PolicySchemeOptions>(AdminScheme).Configure<IOptions<AdminAuthOptions>>(
+            (options, admin) => options.ForwardDefault = admin.Value.IsConfigured ? BearerScheme : DenyAllScheme);
+        services.AddOptions<JwtBearerOptions>(BearerScheme).Configure<IOptions<AdminAuthOptions>, TimeProvider>(AdminBearer.Configure);
+
+        var authorization = services.AddAuthorizationBuilder()
+            .AddPolicy(AdminPolicy, policy => policy.AddAuthenticationSchemes(AdminScheme).RequireAuthenticatedUser());
+        foreach (var scope in AdminScopes.All)
+        {
+            authorization.AddPolicy(AdminScopes.Policy(scope), policy => policy
+                .AddAuthenticationSchemes(AdminScheme)
+                .RequireAuthenticatedUser()
+                .RequireAssertion(context => AdminScopes.Has(context.User, scope)));
+        }
+
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, AdminCallLog>();
         services.TryAddScoped<AdminEndpoints>();
         return services;
     }
 
     /// <summary>
     /// Maps <c>POST /api/v1/events/{id}/replay</c> and <c>POST /api/v1/dead-letters/requeue</c>, both behind
-    /// <see cref="AdminPolicy"/>.
+    /// <see cref="AdminPolicy"/> and the scope <see cref="AdminScopes.EventsReplay"/>.
     /// </summary>
     public static RouteGroupBuilder MapHookRAdmin(this IEndpointRouteBuilder endpoints)
     {
-        var api = endpoints.MapGroup("/api/v1").RequireAuthorization(AdminPolicy);
+        var api = endpoints.MapGroup("/api/v1").RequireAuthorization(AdminPolicy).WithMetadata(new AdminRoute());
         api.MapPost("/events/{id:guid}/replay", (Guid id, AdminEndpoints admin, CancellationToken cancellationToken) =>
-            admin.ReplayAsync(id, cancellationToken));
+            admin.ReplayAsync(id, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.EventsReplay));
         api.MapPost("/dead-letters/requeue", (RequeueRequest? request, AdminEndpoints admin, CancellationToken cancellationToken) =>
-            admin.RequeueAsync(request, cancellationToken));
+            admin.RequeueAsync(request, cancellationToken)).RequireAuthorization(AdminScopes.Policy(AdminScopes.EventsReplay));
         return api;
     }
 }
 
+/// <summary>Marks a route of the admin API, so its calls are logged.</summary>
+internal sealed class AdminRoute;
+
 /// <summary>
-/// The placeholder scheme (TODO(M5): remove). It authenticates no one, so a policy that requires an authenticated user
-/// challenges with <c>401</c>, and a forbid answers <c>403</c>.
+/// Logs each call to an admin route: who, which route, and the answer. ASP.NET Core runs this around the whole endpoint,
+/// so it sees a refused call as well as one that ran. Who is the token's <c>sub</c>, and only from a token that passed
+/// every check; a refused token could claim to be anyone. The token itself is never logged.
+/// </summary>
+internal sealed partial class AdminCallLog(ILogger<AdminCallLog> logger) : IAuthorizationMiddlewareResultHandler
+{
+    private const string NoOne = "(none)";
+
+    private readonly AuthorizationMiddlewareResultHandler _inner = new();
+
+    public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
+    {
+        var endpoint = context.GetEndpoint();
+        if (endpoint?.Metadata.GetMetadata<AdminRoute>() is null)
+        {
+            await _inner.HandleAsync(next, context, policy, authorizeResult).ConfigureAwait(false);
+            return;
+        }
+
+        // An exception leaves here before anything turns it into an answer, and that answer is a 500.
+        var status = StatusCodes.Status500InternalServerError;
+        try
+        {
+            await _inner.HandleAsync(next, context, policy, authorizeResult).ConfigureAwait(false);
+            status = context.Response.StatusCode;
+        }
+        finally
+        {
+            var subject = authorizeResult.Challenged ? null : context.User.FindFirstValue("sub");
+            Called(logger, context.Request.Method, ((RouteEndpoint)endpoint).RoutePattern.RawText, subject ?? NoOne, status);
+        }
+    }
+
+    [LoggerMessage(EventId = 3002, Level = LogLevel.Information, Message = "Admin call {Method} {Route} by {Subject}: {StatusCode}")]
+    private static partial void Called(ILogger logger, string method, string? route, string subject, int statusCode);
+}
+
+/// <summary>
+/// The handler for a host with no <c>HookR:Admin</c> settings. It authenticates no one, so a policy that requires an
+/// authenticated user challenges with <c>401</c>.
 /// </summary>
 internal sealed class DenyAllAuthenticationHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)

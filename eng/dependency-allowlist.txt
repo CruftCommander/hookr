@@ -22,6 +22,10 @@ Microsoft.AspNetCore.*
 Microsoft.EntityFrameworkCore.*
 Microsoft.Data.SqlClient
 
+# Security pin (Jeff, January 2, 2027): Microsoft.AspNetCore.Authentication.JwtBearer brings 10.0.2, which has
+# CVE-2026-128145. Directory.Packages.props pins 10.0.16, the fixed version. MIT license.
+Microsoft.Bcl.Cryptography
+
 # Resilience: per-attempt timeout (Jeff, December 13, 2026). Capped below 9, because Polly's
 # Open Source Maintenance Fee applies to its next major version.
 Polly.Core <9
