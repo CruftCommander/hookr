@@ -222,7 +222,7 @@ public sealed class AdminEndpointTests : IDisposable
         var routes = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .Where(route => route.RoutePattern.RawText!.StartsWith("/api/", StringComparison.Ordinal)).ToList();
 
-        routes.Count.ShouldBe(8);
+        routes.Count.ShouldBe(9);
         foreach (var route in routes)
         {
             var policies = route.Metadata.GetOrderedMetadata<IAuthorizeData>().Select(data => data.Policy).ToList();

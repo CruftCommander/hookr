@@ -96,6 +96,9 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
     protected override IDeliveryRecoveryStore CreateRecoveryStore(string tenantId) =>
         new PostgresDeliveryRecoveryStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
+    protected override IFilteredReplayStore CreateFilteredReplayStore(string tenantId) =>
+        new PostgresFilteredReplayStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
     protected override async Task SetDeliveryAsync(string tenantId, Guid deliveryId, DeliveryState state, int attemptCount)
     {
         await using var context = new HookRDbContext(fixture.MigratorOptions());

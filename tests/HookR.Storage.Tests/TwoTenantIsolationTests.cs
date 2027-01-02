@@ -122,6 +122,27 @@ public sealed class TwoTenantIsolationTests(PostgresFixture fixture) : IClassFix
         (await MigratorCountAsync("SELECT count(*) FROM outbox_deliveries WHERE tenant_id = @b AND state = 'Pending'")).ShouldBe(1);
     }
 
+    [Fact]
+    public async Task Tenant_A_replays_none_of_tenant_B_events()
+    {
+        await SeedAsync(_tenantA, events: 1);
+        await SeedAsync(_tenantB, events: 2);
+        var ownedByA = StorageContractTests.NewSubscription();
+        var ownedByB = StorageContractTests.NewSubscription();
+        await Subscriptions(fixture.ConnectionString, _tenantA).CreateAsync(ownedByA, Ct);
+        await Subscriptions(fixture.ConnectionString, _tenantB).CreateAsync(ownedByB, Ct);
+        var store = new PostgresFilteredReplayStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(_tenantA, "hookr")));
+        var everything = new ReplayFilter(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue);
+
+        (await store.ReplayAsync(everything, Guid.CreateVersion7(), 100, Ct)).Count.ShouldBe(2, "tenant A's one event went to two subscriptions");
+        (await store.ReplayAsync(everything with { SubscriptionId = ownedByA.Id }, Guid.CreateVersion7(), 100, Ct)).Count.ShouldBe(1);
+        (await store.ReplayAsync(everything with { SubscriptionId = ownedByB.Id }, Guid.CreateVersion7(), 100, Ct)).Status
+            .ShouldBe(FilteredReplayStatus.SubscriptionNotFound);
+
+        (await MigratorCountAsync("SELECT count(*) FROM outbox_deliveries WHERE tenant_id = @a AND replay_id IS NOT NULL")).ShouldBe(3);
+        (await MigratorCountAsync("SELECT count(*) FROM outbox_deliveries WHERE tenant_id = @b AND replay_id IS NOT NULL")).ShouldBe(0);
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static PostgresSubscriptionStore Subscriptions(string connectionString, string tenantId) => new(
