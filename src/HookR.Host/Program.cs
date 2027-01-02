@@ -2,8 +2,10 @@
 using HookR.AspNetCore;
 using HookR.Core.Delivery;
 using HookR.Core.Storage;
+using HookR.Sinks.Http;
 using HookR.Storage.Postgres;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,6 +21,20 @@ builder.Services.AddHookRDispatcher(builder.Configuration);
 builder.Services.AddSingleton<IDeliverySink, DestinationRouter>();
 builder.Services.AddSingleton<DestinationSinkCatalog>();
 builder.Services.AddSingleton<IDestinationSink, HandlerSink>();
+builder.Services.AddHookROutboundSecrets(builder.Configuration);
+builder.Services.AddHookRHttpSink().Configure<IConfiguration>((options, configuration) =>
+{
+    configuration.GetSection(HttpDestinationOptions.SectionName).Bind(options);
+
+    // So startup can refuse an allowlist entry that would let a delivery reach HookR's own database. Npgsql takes several
+    // servers, separated by commas. One that starts with / or @ is a local socket, which no delivery can reach.
+    var database = new NpgsqlConnectionStringBuilder(configuration.GetConnectionString("HookR"));
+    var servers = (database.Host ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    foreach (var server in servers.Where(server => server[0] is not ('/' or '@')))
+    {
+        options.ProtectDatabase(server, database.Port);
+    }
+});
 
 // Storage. The connection string is read when the first context is created, so a test host can supply it; it must
 // name the hookr_app role (ADR 0004). Supply it from the environment (ConnectionStrings__HookR), never a committed file.

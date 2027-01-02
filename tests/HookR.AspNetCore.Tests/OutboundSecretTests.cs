@@ -30,6 +30,31 @@ public sealed class OutboundSecretTests
         (await ResolveAsync(secrets, "config:orders-2026", "config:orders-2027")).ShouldBe([Convert.ToHexString(first), Convert.ToHexString(second)]);
     }
 
+    /// <summary>
+    /// A shell can't export a variable with a hyphen in its name, but Docker and ECS can set one. The prefix keeps this
+    /// variable apart from everything else that runs in the process.
+    /// </summary>
+    [Fact]
+    public async Task A_name_with_a_hyphen_is_read_from_an_environment_variable()
+    {
+        var key = RandomNumberGenerator.GetBytes(32);
+        var prefix = $"T{Guid.NewGuid():N}_";
+        var variable = prefix + "HookR__OutboundSecrets__orders-2027";
+        Environment.SetEnvironmentVariable(variable, Whsec(key));
+        try
+        {
+            var configuration = new ConfigurationBuilder().AddEnvironmentVariables(prefix).Build();
+            using var provider = new ServiceCollection().AddLogging().AddHookROutboundSecrets(configuration).BuildServiceProvider();
+            provider.GetRequiredService<IStartupValidator>().Validate();
+
+            (await ResolveAsync(provider.GetRequiredService<IOutboundSecretProvider>(), "config:orders-2027")).ShouldBe([Convert.ToHexString(key)]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
     [Theory]
     [InlineData]
     [InlineData("config:missing")]
