@@ -71,7 +71,7 @@ internal sealed class SubscriptionEndpoints(
             return Results.ValidationProblem(errors);
         }
 
-        await store.CreateAsync(subscription, cancellationToken).ConfigureAwait(false);
+        await store.CreateAsync(validator.WithDestinationKey(subscription), cancellationToken).ConfigureAwait(false);
         return Results.Created($"{Path}/{subscription.Id}", Show(subscription));
     }
 
@@ -101,7 +101,7 @@ internal sealed class SubscriptionEndpoints(
         }
 
         // False when it was deleted since it was read.
-        return await store.UpdateAsync(subscription, cancellationToken).ConfigureAwait(false) ? Results.Ok(Show(subscription)) : NotFound();
+        return await store.UpdateAsync(validator.WithDestinationKey(subscription), cancellationToken).ConfigureAwait(false) ? Results.Ok(Show(subscription)) : NotFound();
     }
 
     public async Task<IResult> DeleteAsync(Guid id, CancellationToken cancellationToken) =>

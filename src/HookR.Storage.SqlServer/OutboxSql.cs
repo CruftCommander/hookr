@@ -40,6 +40,14 @@ internal static class OutboxSql
         "JOIN subscriptions s WITH (FORCESEEK (pk_subscriptions (id))) " +
         "ON s.id = o.subscription_id AND s.tenant_id = o.tenant_id AND s.paused = 0 AND s.deleted_at IS NULL";
 
+    /// <summary>
+    /// Keeps the outbox rows <c>o</c> of one destination: those of every subscription with its key (card P-16), paused and
+    /// deleted ones included. The subscriptions are read through their primary key, for the same reason as in
+    /// <see cref="ActiveSubscription"/>.
+    /// </summary>
+    public const string OfDestination =
+        "o.subscription_id IN (SELECT k.id FROM subscriptions k WITH (INDEX (pk_subscriptions)) WHERE k.tenant_id = @tenant AND k.destination_key = @key)";
+
     private static readonly DeliveryState[] Outcomes = [DeliveryState.Delivered, DeliveryState.Retrying, DeliveryState.DeadLettered];
 
     public static void ValidateClaim(int maxCount, TimeSpan lease, int defaultMaxConcurrency)
@@ -92,8 +100,9 @@ internal static class OutboxSql
         reader.GetValue(11) as string);
 
     /// <summary>
-    /// Reads a claimed row followed by its circuit generation (column 12), its requeue time (column 13), and its
-    /// subscription's maximum attempts and age (columns 14 and 15), the shape every claim statement returns.
+    /// Reads a claimed row followed by its circuit generation (column 12), its requeue time (column 13), its
+    /// subscription's maximum attempts and age (columns 14 and 15), and its destination's key (column 16), the shape every
+    /// claim statement returns.
     /// </summary>
     public static OutboxDelivery ReadClaimedWithGeneration(DbDataReader reader) => ReadClaimed(reader) with
     {
@@ -101,6 +110,7 @@ internal static class OutboxSql
         RequeuedAt = NullableTime(reader, 13),
         MaxAttempts = reader.GetInt32(14),
         MaxAge = TimeSpan.FromSeconds(reader.GetInt64(15)),
+        DestinationKey = reader.GetString(16),
     };
 
     /// <summary>Checks a circuit report's arguments before any SQL runs.</summary>

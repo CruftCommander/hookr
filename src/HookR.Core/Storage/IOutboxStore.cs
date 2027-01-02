@@ -58,10 +58,10 @@ public interface IOutboxStore
 }
 
 /// <summary>One attempt's outcome, as the circuit sees it.</summary>
-/// <param name="SubscriptionId">The delivery's subscription; its destination key is <see cref="DestinationCircuit.KeyFor"/>.</param>
+/// <param name="DestinationKey">The <see cref="OutboxDelivery.DestinationKey"/> the row was claimed under.</param>
 /// <param name="Generation">The <see cref="OutboxDelivery.CircuitGeneration"/> the row was claimed under.</param>
 /// <param name="Succeeded">Whether the attempt succeeded.</param>
-public sealed record CircuitReport(Guid SubscriptionId, long Generation, bool Succeeded);
+public sealed record CircuitReport(string DestinationKey, long Generation, bool Succeeded);
 
 /// <summary>What one attempt leaves on its outbox row.</summary>
 /// <param name="State">

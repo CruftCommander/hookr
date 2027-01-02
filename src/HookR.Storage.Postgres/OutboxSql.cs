@@ -36,6 +36,13 @@ internal static class OutboxSql
     public const string ActiveSubscription =
         "JOIN subscriptions s ON s.id = o.subscription_id AND s.tenant_id = o.tenant_id AND NOT s.paused AND s.deleted_at IS NULL";
 
+    /// <summary>
+    /// Keeps the outbox rows <c>o</c> of one destination: those of every subscription with its key (card P-16), paused and
+    /// deleted ones included. The subscriptions are only read, never locked.
+    /// </summary>
+    public const string OfDestination =
+        "o.subscription_id IN (SELECT k.id FROM subscriptions k WHERE k.tenant_id = @tenant AND k.destination_key = @key)";
+
     private static readonly DeliveryState[] Outcomes = [DeliveryState.Delivered, DeliveryState.Retrying, DeliveryState.DeadLettered];
 
     public static void ValidateClaim(int maxCount, TimeSpan lease, int defaultMaxConcurrency)
@@ -88,8 +95,9 @@ internal static class OutboxSql
         reader.GetValue(11) as string);
 
     /// <summary>
-    /// Reads a claimed row followed by its circuit generation (column 12), its requeue time (column 13), and its
-    /// subscription's maximum attempts and age (columns 14 and 15), the shape every claim statement returns.
+    /// Reads a claimed row followed by its circuit generation (column 12), its requeue time (column 13), its
+    /// subscription's maximum attempts and age (columns 14 and 15), and its destination's key (column 16), the shape every
+    /// claim statement returns.
     /// </summary>
     public static OutboxDelivery ReadClaimedWithGeneration(DbDataReader reader) => ReadClaimed(reader) with
     {
@@ -97,6 +105,7 @@ internal static class OutboxSql
         RequeuedAt = NullableTime(reader, 13),
         MaxAttempts = reader.GetInt32(14),
         MaxAge = reader.GetFieldValue<TimeSpan>(15),
+        DestinationKey = reader.GetString(16),
     };
 
     /// <summary>Checks a circuit report's arguments before any SQL runs.</summary>

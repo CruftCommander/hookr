@@ -138,9 +138,22 @@ One row per destination: the circuit breaker (plan, Request flow, step 6) and th
 | `window_failures` | `integer` | `int` | No | Failures in the window |
 | `max_concurrency` | `integer` | `int` | Yes | The bulkhead cap; null means the configured default (ADR 0003, open question 4) |
 
-In M4 each subscription is its own destination: `destination_key` is the subscription id in lowercase hyphenated form (card M4-04); M5 switches it to the subscription's destination with no schema change. The SQL Server key is nonclustered, because 64 plus 500 characters can pass the 900-byte clustered key limit, and the table clusters on `tenant_id`.
+`destination_key` says which destination a subscription sends to, so subscriptions with the same key share one circuit and one cap (card P-16). Each kind of destination has its own form:
 
-The bulkhead (card M4-05) caps each destination's unexpired leases at `max_concurrency`, or at `HookR:Dispatcher:MaxConcurrencyPerDestination` (default 10) when it is null. The claim creates the destination's row if missing and locks it (`FOR UPDATE`, or `UPDLOCK` without `READPAST`) before it counts leases and claims rows, waiting for any claim, report, or probe that holds it, so claims for one destination are serialized and the cap holds across instances. Claims take these locks in key order, and half-open probes are taken last with skip-locked locks that never wait, so no lock holder waits on a claim and claims cannot deadlock. The lease count runs in its own statement after the lock, so it sees the leases of the claim whose commit released the lock.
+| Kind | `destination_key` | Left out |
+| --- | --- | --- |
+| `http` | The scheme, the host, the port when it isn't 443, and the path, such as `https://orders.example.com/hooks` | The query, because it can hold a token |
+| `sqs`, `sns` | The queue's or the topic's ARN | The message group |
+| `handler` | `handler:` and the handler's name | Nothing |
+
+- A key longer than 500 characters is stored as `sha256:` and its hash.
+- A subscription saved before card P-16 keeps its own id as the key, and so its own circuit, until it is saved again. No claim reads a row here whose key no subscription has.
+- PostgreSQL compares keys exactly. SQL Server uses the database's collation, which by default ignores case, so two paths that differ only in case share a circuit there.
+- When a subscription moves to another destination, its waiting deliveries follow it at once. An attempt that is already running still reports to the destination it was claimed for, and its lease counts toward the new destination's cap, which a few attempts can pass for a moment right after a move.
+
+The SQL Server key is nonclustered, because 64 plus 500 characters can pass the 900-byte clustered key limit, and the table clusters on `tenant_id`.
+
+The bulkhead (card M4-05) caps each destination's unexpired leases at `max_concurrency`, or at `HookR:Dispatcher:MaxConcurrencyPerDestination` (default 10) when it is null. The claim creates the destination's row if missing and locks it (`FOR UPDATE`, or `UPDLOCK` without `READPAST`) before it counts leases and claims rows, waiting for any claim, report, or probe that holds it, so claims for one destination are serialized and the cap holds across instances. Claims take these locks in key order (on SQL Server, the order of the database's own collation), and half-open probes are taken last with skip-locked locks that never wait, so no lock holder waits on a claim and claims cannot deadlock. The lease count runs in its own statement after the lock, so it sees the leases of the claim whose commit released the lock.
 
 ## `subscriptions`
 
@@ -154,7 +167,7 @@ One row per subscription (card P-05). [ADR 0008](adr/0008-subscriptions-routing-
 | `event_type_patterns` | `jsonb` | `nvarchar(max)` (JSON) | No | At least one pattern, such as `pull_request.*`, matched against `ce_type` after its `{source}.` prefix |
 | `attribute_filter` | `jsonb` | `nvarchar(max)` (JSON) | Yes | Attribute names and exact values, such as `{"datacontenttype": "application/json"}`; null when there is no filter |
 | `destination` | `jsonb` | `nvarchar(max)` (JSON) | No | Sink kind and its settings as JSON (URL, queue ARN), never a secret; read at each attempt, so a change applies to the next attempt |
-| `destination_key` | `varchar(500)` | `nvarchar(500)` | No | Links to `destination_health`; holds the subscription id until subscriptions share destinations (ADR 0008, open question 1) |
+| `destination_key` | `varchar(500)` | `nvarchar(500)` | No | Links to [`destination_health`](#destination_health-m4), which says what it holds; set from `destination` at each save, and never shown by the admin API |
 | `max_attempts` | `integer` | `int` | No | Retry policy: attempts before dead-lettering |
 | `max_age` | `interval` | `bigint` (seconds) | No | Retry policy: default 24 hours |
 | `paused` | `boolean` | `bit` | No | Paused rows stay unclaimed without spending attempts |
@@ -167,7 +180,7 @@ One row per subscription (card P-05). [ADR 0008](adr/0008-subscriptions-routing-
 | Primary key | `id` | PostgreSQL: B-tree; SQL Server: clustered, because the table stays small |
 | `ix_subscriptions_source` | `tenant_id`, `source` where `deleted_at` is null | Partial (PostgreSQL) or filtered (SQL Server); ingest reads it once per event |
 
-Deleting a subscription is one transaction. It locks the destination's `destination_health` row first, as every claim and circuit report does, then the subscription. It moves the subscription's `Pending`, `Leased`, `Retrying`, and `DeadLettered` rows to `Cancelled`, each with a new `claim_token`, so a running attempt cannot complete. Then it sets `deleted_at`. The row is never removed, so the outbox's foreign key needs no index of its own.
+Deleting a subscription is one transaction. It locks the destination's `destination_health` row first, as every claim and circuit report does, then the subscription. If the subscription moved to another destination before that second lock, the transaction ends and starts again with the new destination, because holding two of those rows out of key order could deadlock with a claim. It moves the subscription's `Pending`, `Leased`, `Retrying`, and `DeadLettered` rows to `Cancelled`, each with a new `claim_token`, so a running attempt cannot complete. Then it sets `deleted_at`. The row is never removed, so the outbox's foreign key needs no index of its own.
 
 The outbound signing secret is never stored here. For v0.1.0 `signing_secret_refs` holds only names, and the values come from configuration ([ADR 0008](adr/0008-subscriptions-routing-and-destinations.md), decision 6).
 

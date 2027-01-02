@@ -77,6 +77,7 @@ public sealed class SubscriptionFileTests : IDisposable
         (first.MaxAttempts, first.MaxAge, first.Paused, first.CreatedAt, first.UpdatedAt).ShouldBe((10, TimeSpan.FromHours(24), false, Now, Now));
         var second = _store.Rows[Second];
         (second.Source, second.MaxAttempts, second.MaxAge, second.Paused).ShouldBe(("stripe", 3, TimeSpan.FromSeconds(60), true));
+        second.Destination.Key.ShouldNotBeNull().ShouldStartWith("spy:");
         _logs.Entries.ShouldHaveSingleItem().Text.ShouldStartWith("Subscriptions file loaded: created 2, changed 0, paused 0, deleted 0, left 0 as they were");
 
         // As PostgreSQL gives the settings back, and with a destination that would be refused now.
@@ -301,6 +302,8 @@ public sealed class SubscriptionFileTests : IDisposable
             Task.FromResult<IReadOnlyList<string>>(Problem is null ? [] : [Problem]);
 
         public SubscriptionDestination Mask(SubscriptionDestination destination) => throw new NotSupportedException();
+
+        public string? KeyFor(SubscriptionDestination destination) => "spy:" + destination.Settings.GetRawText().Length;
     }
 
     private sealed class NoSink(string kind) : IDestinationSink

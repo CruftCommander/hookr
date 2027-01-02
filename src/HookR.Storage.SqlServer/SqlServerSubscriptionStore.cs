@@ -121,26 +121,45 @@ public sealed class SqlServerSubscriptionStore(IDbContextFactory<HookRDbContext>
     }
 
     /// <inheritdoc />
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken) =>
-        await InTenantTransactionAsync(
+    public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            if (await TryDeleteAsync(id, cancellationToken).ConfigureAwait(false) is { } deleted)
+            {
+                return deleted;
+            }
+        }
+    }
+
+    // Null when the subscription's destination changed before its lock was taken. Then the wrong destination is locked, and
+    // taking the right one as well could deadlock with a claim, which takes them in key order. So the caller starts again.
+    private async Task<bool?> TryDeleteAsync(Guid id, CancellationToken cancellationToken) =>
+        await InTenantTransactionAsync<bool?>(
             async (context, tenantId) =>
             {
+                var key = await Live(context, tenantId).Where(s => s.Id == id).Select(s => s.DestinationKey)
+                    .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+                if (key is null)
+                {
+                    return false;
+                }
+
                 // The order matters: the destination's health row first, as every claim and circuit report takes it, so none
                 // of them works on these deliveries meanwhile; then the subscription, so two deletes take turns; then the
                 // deliveries. The subscription's lock does not block the foreign key check of an event being accepted,
                 // which could otherwise deadlock with the last step.
-                var key = DestinationCircuit.KeyFor(id);
                 await context.Database.ExecuteSqlAsync(
                     $"SELECT 1 FROM destination_health WITH (UPDLOCK, ROWLOCK) WHERE tenant_id = {tenantId} AND destination_key = {key}",
                     cancellationToken).ConfigureAwait(false);
                 var live = await context.Subscriptions.FromSql(
-                    $"SELECT * FROM subscriptions WITH (UPDLOCK, ROWLOCK) WHERE tenant_id = {tenantId} AND id = {id} AND deleted_at IS NULL")
+                    $"SELECT * FROM subscriptions WITH (UPDLOCK, ROWLOCK) WHERE tenant_id = {tenantId} AND id = {id} AND destination_key = {key} AND deleted_at IS NULL")
                     .AsNoTracking()
                     .ToListAsync(cancellationToken)
                     .ConfigureAwait(false);
                 if (live.Count == 0)
                 {
-                    return false;
+                    return null;
                 }
 
                 await context.Database.ExecuteSqlRawAsync(CancelDeliveriesSql, [tenantId, id], cancellationToken).ConfigureAwait(false);

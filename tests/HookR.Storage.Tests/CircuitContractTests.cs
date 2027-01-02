@@ -35,12 +35,12 @@ public abstract partial class StorageContractTests
         foreach (var claim in claims.Where(c => c.SubscriptionId == subscription))
         {
             (await store.CompleteAsync(claim.Id, claim.ClaimToken!.Value, RetryNow, Ct)).ShouldBeTrue();
-            await store.ReportOutcomeAsync(new CircuitReport(subscription, claim.CircuitGeneration, false), options, new Random(1), Ct);
+            await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(subscription), claim.CircuitGeneration, false), options, new Random(1), Ct);
         }
 
         var otherClaim = claims.Single(c => c.SubscriptionId == other);
         (await store.CompleteAsync(otherClaim.Id, otherClaim.ClaimToken!.Value, RetryNow, Ct)).ShouldBeTrue();
-        (await store.ReportOutcomeAsync(new CircuitReport(other, 0, false), options, new Random(1), Ct)).State.ShouldBe(CircuitState.Closed);
+        (await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(other), 0, false), options, new Random(1), Ct)).State.ShouldBe(CircuitState.Closed);
 
         var health = (await ReadDestinationHealthAsync(tenant, DestinationCircuit.KeyFor(subscription))).ShouldNotBeNull();
         health.State.ShouldBe(CircuitState.Open);
@@ -89,15 +89,15 @@ public abstract partial class StorageContractTests
         var options = new CircuitOptions { FailureThreshold = 1 };
         var halfOpen = (await ReadDestinationHealthAsync(tenant, key)).ShouldNotBeNull();
 
-        var lateFailure = await store.ReportOutcomeAsync(new CircuitReport(subscription, 0, false), options, new Random(1), Ct);
-        var lateSuccess = await store.ReportOutcomeAsync(new CircuitReport(subscription, 0, true), options, new Random(1), Ct);
+        var lateFailure = await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(subscription), 0, false), options, new Random(1), Ct);
+        var lateSuccess = await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(subscription), 0, true), options, new Random(1), Ct);
 
         lateFailure.ShouldBe(halfOpen);
         lateSuccess.ShouldBe(halfOpen);
         (await ReadDestinationHealthAsync(tenant, key)).ShouldBe(halfOpen);
 
         (await store.CompleteAsync(probe.Id, probe.ClaimToken!.Value, RetryNow, Ct)).ShouldBeTrue();
-        var reopened = await store.ReportOutcomeAsync(new CircuitReport(subscription, probe.CircuitGeneration, false), options, new Random(1), Ct);
+        var reopened = await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(subscription), probe.CircuitGeneration, false), options, new Random(1), Ct);
         reopened.State.ShouldBe(CircuitState.Open, "the probe's own failure reopens it");
         reopened.Generation.ShouldBe(3);
     }
@@ -114,7 +114,7 @@ public abstract partial class StorageContractTests
 
         var probe = (await store.ClaimAsync(1, LongLease, NoCap, Ct)).ShouldHaveSingleItem();
         (await store.CompleteAsync(probe.Id, probe.ClaimToken!.Value, Delivered, Ct)).ShouldBeTrue();
-        var closed = await store.ReportOutcomeAsync(new CircuitReport(subscription, probe.CircuitGeneration, true), options, new Random(ReleaseSeed), Ct);
+        var closed = await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(subscription), probe.CircuitGeneration, true), options, new Random(ReleaseSeed), Ct);
 
         closed.State.ShouldBe(CircuitState.Closed);
         closed.Generation.ShouldBe(3);
@@ -137,7 +137,7 @@ public abstract partial class StorageContractTests
         var (other, _) = await SeedDestinationAsync(tenant, 3);
         await using var claim = await HoldDeliveriesLockAsync(tenant, other);
 
-        var closed = await store.ReportOutcomeAsync(new CircuitReport(subscription, probe.CircuitGeneration, true), new CircuitOptions(), new Random(1), Ct)
+        var closed = await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(subscription), probe.CircuitGeneration, true), new CircuitOptions(), new Random(1), Ct)
             .WaitAsync(Patience, Ct);
 
         closed.State.ShouldBe(CircuitState.Closed);
@@ -167,7 +167,7 @@ public abstract partial class StorageContractTests
     public async Task Report_rejects_missing_arguments()
     {
         var store = CreateOutboxStore(NewTenant());
-        var report = new CircuitReport(Guid.NewGuid(), 0, true);
+        var report = new CircuitReport("any", 0, true);
 
         await Should.ThrowAsync<ArgumentNullException>(() => store.ReportOutcomeAsync(null!, new CircuitOptions(), new Random(1), Ct));
         await Should.ThrowAsync<ArgumentNullException>(() => store.ReportOutcomeAsync(report, null!, new Random(1), Ct));
@@ -184,7 +184,7 @@ public abstract partial class StorageContractTests
         foreach (var claim in await store.ClaimAsync(rows, LongLease, NoCap, Ct))
         {
             (await store.CompleteAsync(claim.Id, claim.ClaimToken!.Value, RetryNow, Ct)).ShouldBeTrue();
-            await store.ReportOutcomeAsync(new CircuitReport(seeded.Subscription, claim.CircuitGeneration, false), options, new Random(1), Ct);
+            await store.ReportOutcomeAsync(new CircuitReport(DestinationCircuit.KeyFor(seeded.Subscription), claim.CircuitGeneration, false), options, new Random(1), Ct);
         }
 
         (await ReadDestinationHealthAsync(tenant, DestinationCircuit.KeyFor(seeded.Subscription))).ShouldNotBeNull().State.ShouldBe(CircuitState.Open);

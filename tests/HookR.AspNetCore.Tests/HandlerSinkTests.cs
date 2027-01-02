@@ -88,6 +88,7 @@ public sealed class HandlerSinkTests
         var shown = validator.Mask(destination);
         shown.Kind.ShouldBe("handler");
         shown.Settings.GetRawText().ShouldBe(problem is null ? settings : """{"name":"***"}""");
+        validator.KeyFor(destination).ShouldBe(problem is null ? "handler:first" : null);
     }
 
     private static HandlerSink Sink(ServiceProvider provider) => new(provider.GetRequiredService<IServiceScopeFactory>());

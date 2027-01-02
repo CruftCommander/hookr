@@ -131,6 +131,17 @@ public sealed class AwsDestinationTests
         Should.Throw<ArgumentNullException>(() => validator.Mask(null!));
     }
 
+    [Fact]
+    public void The_key_is_the_ARN_whatever_the_message_group()
+    {
+        var validator = new AwsDestinationValidator("sqs");
+
+        validator.KeyFor(new SubscriptionDestination("sqs", Json(new { arn = Fifo, messageGroup = "orders" }))).ShouldBe(Fifo);
+        validator.KeyFor(new SubscriptionDestination("sqs", Json(new { arn = Fifo, messageGroup = "billing" }))).ShouldBe(Fifo);
+        validator.KeyFor(new SubscriptionDestination("sqs", Json(new { arn = "orders" }))).ShouldBeNull();
+        Should.Throw<ArgumentNullException>(() => validator.KeyFor(null!));
+    }
+
     private static JsonElement Json(object settings) => JsonSerializer.SerializeToElement(settings);
 
     private static Task<IReadOnlyList<string>> ProblemsAsync(string kind, object settings) => new AwsDestinationValidator(kind).ValidateAsync(
