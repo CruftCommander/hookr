@@ -50,6 +50,7 @@ public sealed class SqlServerSubscriptionStore(IDbContextFactory<HookRDbContext>
     public async Task CreateAsync(Subscription subscription, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(subscription);
+        ThrowIfNotStorable(subscription);
         await InTenantTransactionAsync(
             (context, tenantId) =>
             {
@@ -63,8 +64,9 @@ public sealed class SqlServerSubscriptionStore(IDbContextFactory<HookRDbContext>
     public async Task<bool> UpdateAsync(Subscription subscription, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(subscription);
+        ThrowIfNotStorable(subscription);
 
-        // One statement over the named columns, so an update never touches created_at, the secret names, or a deletion.
+        // One statement over the named columns, so an update never touches created_at or a deletion.
         var updated = await InTenantTransactionAsync(
             (context, tenantId) =>
             {
@@ -79,6 +81,7 @@ public sealed class SqlServerSubscriptionStore(IDbContextFactory<HookRDbContext>
                         .SetProperty(s => s.MaxAttempts, row.MaxAttempts)
                         .SetProperty(s => s.MaxAge, row.MaxAge)
                         .SetProperty(s => s.Paused, row.Paused)
+                        .SetProperty(s => s.SigningSecretRefs, row.SigningSecretRefs)
                         .SetProperty(s => s.UpdatedAt, row.UpdatedAt),
                     cancellationToken);
             },
@@ -116,6 +119,15 @@ public sealed class SqlServerSubscriptionStore(IDbContextFactory<HookRDbContext>
                 return true;
             },
             cancellationToken).ConfigureAwait(false);
+
+    // The last guard before the table, so a secret pasted in a name's place is never written. The message does not repeat it.
+    private static void ThrowIfNotStorable(Subscription subscription)
+    {
+        if (SigningSecretReference.Problem(subscription.SigningSecretRefs) is { } problem)
+        {
+            throw new ArgumentException(problem, nameof(subscription));
+        }
+    }
 
     private static IQueryable<SubscriptionRow> Live(HookRDbContext context, string tenantId) =>
         context.Subscriptions.AsNoTracking().Where(s => s.TenantId == tenantId && s.DeletedAt == null);

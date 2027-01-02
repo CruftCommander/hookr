@@ -27,11 +27,11 @@ public sealed class SqlServerDeliveryContentReader(IDbContextFactory<HookRDbCont
                 await TenantScope.SetAsync(context, tenant.TenantId, cancellationToken).ConfigureAwait(false);
                 var content = await (
                     from inboxEvent in context.InboxEvents.AsNoTracking()
-                    from subscription in context.Subscriptions.AsNoTracking()
+                    from row in context.Subscriptions.AsNoTracking()
                     where inboxEvent.TenantId == tenant.TenantId && inboxEvent.Id == delivery.InboxEventId
-                        && subscription.TenantId == tenant.TenantId && subscription.Id == delivery.SubscriptionId
-                        && subscription.DeletedAt == null
-                    select new { Event = inboxEvent, Subscription = subscription })
+                        && row.TenantId == tenant.TenantId && row.Id == delivery.SubscriptionId
+                        && row.DeletedAt == null
+                    select new { Event = inboxEvent, Subscription = row })
                     .SingleOrDefaultAsync(cancellationToken)
                     .ConfigureAwait(false);
                 await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -49,9 +49,11 @@ public sealed class SqlServerDeliveryContentReader(IDbContextFactory<HookRDbCont
                     content.Event.CeSubject,
                     JsonSerializer.Deserialize<Dictionary<string, string>>(content.Event.CeExtensions)!,
                     content.Event.Payload);
+                var subscription = content.Subscription.ToSubscription();
                 return new DestinationMessage(
                     envelope,
-                    content.Subscription.ToSubscription().Destination,
+                    subscription.Destination,
+                    subscription.SigningSecretRefs,
                     delivery.IdempotencyKey,
                     delivery.AttemptCount);
             }

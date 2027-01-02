@@ -94,6 +94,7 @@ public sealed class RoutingIngestTests(IngestFixture fixture) : IClassFixture<In
         [pattern],
         new Dictionary<string, string>(),
         new SubscriptionDestination("http", JsonSerializer.SerializeToElement(new { url = "https://example.com/hooks" })),
+        SigningSecretRefs: [],
         MaxAttempts: 10,
         MaxAge: TimeSpan.FromHours(24),
         Paused: false,

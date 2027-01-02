@@ -33,7 +33,7 @@ internal sealed class SubscriptionRow
 
     /// <summary>
     /// The names of the subscription's outbound signing secrets, as JSON; never a secret (ADR 0008, decision 6). Null
-    /// until the card that signs outbound requests fills it, and no store here reads or changes it.
+    /// when there are none.
     /// </summary>
     public string? SigningSecretRefs { get; set; }
 
@@ -57,6 +57,7 @@ internal sealed class SubscriptionRow
         MaxAttempts = subscription.MaxAttempts,
         MaxAge = subscription.MaxAge,
         Paused = subscription.Paused,
+        SigningSecretRefs = subscription.SigningSecretRefs.Count == 0 ? null : JsonSerializer.Serialize(subscription.SigningSecretRefs),
         CreatedAt = subscription.CreatedAt.ToUniversalTime(),
         UpdatedAt = subscription.UpdatedAt.ToUniversalTime(),
     };
@@ -70,6 +71,7 @@ internal sealed class SubscriptionRow
             JsonSerializer.Deserialize<string[]>(EventTypePatterns)!,
             AttributeFilter is null ? new Dictionary<string, string>() : JsonSerializer.Deserialize<Dictionary<string, string>>(AttributeFilter)!,
             new SubscriptionDestination(destination.Kind, destination.Settings),
+            SigningSecretRefs is null ? [] : JsonSerializer.Deserialize<string[]>(SigningSecretRefs)!,
             MaxAttempts,
             MaxAge,
             Paused,

@@ -75,6 +75,7 @@ public sealed class HandlerSinkTests
             new CloudEventEnvelope(
                 Guid.CreateVersion7(), "github", "github.push", IngestFixture.Now, "application/json", null, new Dictionary<string, string>(), "{}"u8.ToArray()),
             new SubscriptionDestination(HandlerSink.DestinationKind, document.RootElement.Clone()),
+            [],
             "key-1",
             Attempt: 1);
     }
