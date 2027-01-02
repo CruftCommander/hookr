@@ -39,12 +39,26 @@ public sealed class DispatcherRegistrationTests
     {
         var error = Should.Throw<OptionsValidationException>(() => ValidateStartup(new Dictionary<string, string?>
         {
-            ["HookR:Dispatcher:Retry:MaxAttempts"] = "0",
-            ["HookR:Dispatcher:Retry:MaxAge"] = "1.00:00:00",
+            ["HookR:Dispatcher:Retry:Factor"] = "0.5",
+            ["HookR:Dispatcher:Retry:MaxDelay"] = "01:00:00",
         }));
 
-        error.Message.ShouldContain("HookR:Dispatcher:Retry:MaxAttempts must be at least 1.");
-        error.Message.ShouldNotContain("MaxAge");
+        error.Message.ShouldContain("HookR:Dispatcher:Retry:Factor must be a finite number of at least 1.");
+        error.Message.ShouldNotContain("MaxDelay");
+    }
+
+    [Theory]
+    [InlineData("MaxAttempts", "10", "MaxAge")]
+    [InlineData("MaxAge", "1.00:00:00", "MaxAttempts")]
+    public void Startup_refuses_a_limit_that_each_subscription_now_sets_and_names_it(string setting, string value, string other)
+    {
+        var error = Should.Throw<OptionsValidationException>(() => ValidateStartup(new Dictionary<string, string?>
+        {
+            [$"HookR:Dispatcher:Retry:{setting}"] = value,
+        }));
+
+        error.Message.ShouldContain($"HookR:Dispatcher:Retry:{setting} is no longer a setting.");
+        error.Message.ShouldNotContain(other);
     }
 
     [Fact]

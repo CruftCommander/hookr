@@ -3,8 +3,8 @@ using System.Globalization;
 namespace HookR.Core.Delivery;
 
 /// <summary>
-/// Retry timing: exponential backoff with full jitter, a destination's <c>Retry-After</c>, and the attempt and age
-/// limits that dead-letter a row (card M4-03). Pure: the caller supplies the clock reading and the random source, so a
+/// Retry timing: exponential backoff with full jitter, a destination's <c>Retry-After</c>, and the age limit that
+/// dead-letters a row (card M4-03). Pure: the caller supplies the clock reading and the random source, so a
 /// seeded <see cref="Random"/> makes the schedule repeatable in tests.
 /// </summary>
 public static class RetrySchedule
@@ -32,12 +32,8 @@ public static class RetrySchedule
         return requested < TimeSpan.Zero ? TimeSpan.Zero : requested > policy.MaxDelay ? policy.MaxDelay : requested;
     }
 
-    /// <summary>Whether a row written at <paramref name="createdAt"/> is past the policy's maximum age at <paramref name="now"/>.</summary>
-    public static bool IsPastMaxAge(RetryPolicy policy, DateTimeOffset createdAt, DateTimeOffset now)
-    {
-        ArgumentNullException.ThrowIfNull(policy);
-        return now - createdAt > policy.MaxAge;
-    }
+    /// <summary>Whether a row written at <paramref name="createdAt"/> is older than <paramref name="maxAge"/> at <paramref name="now"/>.</summary>
+    public static bool IsPastMaxAge(TimeSpan maxAge, DateTimeOffset createdAt, DateTimeOffset now) => now - createdAt > maxAge;
 
     /// <summary>
     /// Reads <c>Retry-After</c> on a <c>429</c> or <c>503</c> response, in either form RFC 9110 allows: delay seconds

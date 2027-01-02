@@ -22,7 +22,17 @@ public static class HookRDispatcherExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.TryAddSingleton(TimeProvider.System);
-        services.AddOptions<DispatcherOptions>().Bind(configuration.GetSection(DispatcherOptions.SectionName)).ValidateOnStart();
+        var section = configuration.GetSection(DispatcherOptions.SectionName);
+        var options = services.AddOptions<DispatcherOptions>().Bind(section).ValidateOnStart();
+
+        // Binding ignores a name it doesn't know, so a limit set here would silently do nothing (card P-09b).
+        foreach (var removed in new[] { "Retry:MaxAttempts", "Retry:MaxAge" })
+        {
+            options.Validate(
+                _ => !section.GetSection(removed).Exists(),
+                $"{DispatcherOptions.SectionName}:{removed} is no longer a setting. Each subscription sets its own. Remove it from the configuration.");
+        }
+
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<DispatcherOptions>, DispatcherOptionsValidator>());
         services.TryAddSingleton(provider => new Dispatcher(
             provider.GetRequiredService<Core.Storage.IOutboxStore>(),
