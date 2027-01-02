@@ -65,6 +65,14 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         return new HeldLock(context, transaction);
     }
 
+    protected override async Task<IAsyncDisposable> HoldDeliveriesLockAsync(string tenantId, Guid subscriptionId)
+    {
+        var context = new HookRDbContext(fixture.MigratorOptions());
+        var transaction = await context.Database.BeginTransactionAsync(Ct);
+        await context.Database.ExecuteSqlRawAsync("UPDATE outbox_deliveries SET updated_at = updated_at WHERE tenant_id = {0} AND subscription_id = {1}", [tenantId, subscriptionId], Ct);
+        return new HeldLock(context, transaction);
+    }
+
     protected override async Task SetMaxConcurrencyAsync(string tenantId, string destinationKey, int? maxConcurrency)
     {
         await using var context = new HookRDbContext(fixture.MigratorOptions());
