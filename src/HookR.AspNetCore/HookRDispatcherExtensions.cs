@@ -8,13 +8,14 @@ using Microsoft.Extensions.Options;
 
 namespace HookR.AspNetCore;
 
-/// <summary>Registers the background dispatcher (card M4-02).</summary>
+/// <summary>Registers the background dispatcher (card M4-02) and its maximum-age sweep (card P-08).</summary>
 public static class HookRDispatcherExtensions
 {
     /// <summary>
-    /// Adds the dispatcher and binds <see cref="DispatcherOptions"/> from <c>HookR:Dispatcher</c>, validated at startup,
-    /// so a lease shorter than the attempt timeout plus 30 seconds fails the deploy. The host must also register an
-    /// <see cref="Core.Storage.IOutboxStore"/> and an <see cref="IDeliverySink"/>.
+    /// Adds the dispatcher and the sweep, and binds <see cref="DispatcherOptions"/> from <c>HookR:Dispatcher</c>,
+    /// validated at startup, so a lease shorter than the attempt timeout plus 30 seconds fails the deploy. The host must
+    /// also register an <see cref="Core.Storage.IOutboxStore"/>, an <see cref="Core.Storage.IOutboxSweepStore"/>, and an
+    /// <see cref="IDeliverySink"/>.
     /// </summary>
     public static IServiceCollection AddHookRDispatcher(this IServiceCollection services, IConfiguration configuration)
     {
@@ -29,6 +30,7 @@ public static class HookRDispatcherExtensions
             provider.GetRequiredService<IOptions<DispatcherOptions>>().Value,
             provider.GetRequiredService<TimeProvider>()));
         services.AddHostedService<DispatcherService>();
+        services.AddHostedService<OutboxSweepService>();
         return services;
     }
 }

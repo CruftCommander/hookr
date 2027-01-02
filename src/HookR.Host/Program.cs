@@ -33,6 +33,7 @@ builder.Services.AddSingleton<IDeliveryContentReader, PostgresDeliveryContentRea
 builder.Services.AddSingleton<ISubscriptionReader, PostgresSubscriptionStore>();
 builder.Services.AddSingleton<ICardDataRejectionStore, PostgresCardDataRejectionStore>();
 builder.Services.AddSingleton<IDeliveryRecoveryStore, PostgresDeliveryRecoveryStore>();
+builder.Services.AddSingleton<IOutboxSweepStore, PostgresOutboxSweepStore>();
 
 var app = builder.Build();
 app.UseExceptionHandler(); // unhandled errors become Problem Details, with no exception detail

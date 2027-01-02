@@ -97,6 +97,22 @@ public sealed class PostgresStorageTests(PostgresFixture fixture) : StorageContr
         await context.SaveChangesAsync(Ct);
     }
 
+    protected override IOutboxSweepStore CreateSweepStore(string tenantId) =>
+        new PostgresOutboxSweepStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
+    protected override async Task SetAgeAsync(string tenantId, Guid deliveryId, int createdSecondsAgo, int? requeuedSecondsAgo)
+    {
+        await using var context = new HookRDbContext(fixture.MigratorOptions());
+        (await context.Database.ExecuteSqlAsync(
+            $"""
+            UPDATE outbox_deliveries
+            SET created_at = now() - make_interval(secs => {createdSecondsAgo}),
+                requeued_at = now() - make_interval(secs => {requeuedSecondsAgo})
+            WHERE tenant_id = {tenantId} AND id = {deliveryId}
+            """,
+            Ct)).ShouldBe(1);
+    }
+
     protected override IOutboxStore CreateOutboxStore(string tenantId) =>
         new PostgresOutboxStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
