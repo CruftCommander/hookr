@@ -127,6 +127,7 @@ public sealed class OutboundSecretTests
         {
             services.AddLogging(logging => logging.SetMinimumLevel(LogLevel.Trace).AddProvider(logs));
             services.AddSingleton<IOutboxStore>(store);
+            services.AddSingleton<IOutboxSweepStore, EmptySweepStore>();
             services.AddSingleton<IDeliverySink>(provider =>
             {
                 sink.Secrets = provider.GetRequiredService<IOutboundSecretProvider>();
@@ -206,6 +207,11 @@ public sealed class OutboundSecretTests
             Interlocked.Increment(ref _sent);
             return DeliveryAttemptResult.Success;
         }
+    }
+
+    private sealed class EmptySweepStore : IOutboxSweepStore
+    {
+        public Task<SweepResult> SweepAsync(int maxCount, CancellationToken cancellationToken) => Task.FromResult(new SweepResult(0, 0));
     }
 
     /// <summary>Two due rows, then nothing.</summary>
