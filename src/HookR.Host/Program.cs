@@ -55,6 +55,7 @@ builder.Services.AddSingleton<ISubscriptionStore, PostgresSubscriptionStore>();
 builder.Services.AddSingleton<ISubscriptionReader>(services => services.GetRequiredService<ISubscriptionStore>());
 builder.Services.AddSingleton<ICardDataRejectionStore, PostgresCardDataRejectionStore>();
 builder.Services.AddSingleton<IDeliveryRecoveryStore, PostgresDeliveryRecoveryStore>();
+builder.Services.AddSingleton<IFilteredReplayStore, PostgresFilteredReplayStore>();
 builder.Services.AddSingleton<IOutboxSweepStore, PostgresOutboxSweepStore>();
 
 var app = builder.Build();

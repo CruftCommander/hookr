@@ -95,6 +95,9 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
     protected override IDeliveryRecoveryStore CreateRecoveryStore(string tenantId) =>
         new SqlServerDeliveryRecoveryStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
 
+    protected override IFilteredReplayStore CreateFilteredReplayStore(string tenantId) =>
+        new SqlServerFilteredReplayStore(new Factory(fixture.Options()), new SingleTenantDatabaseResolver(new TenantDatabase(tenantId, "hookr")));
+
     protected override async Task SetDeliveryAsync(string tenantId, Guid deliveryId, DeliveryState state, int attemptCount)
     {
         await using var context = new HookRDbContext(fixture.Options());

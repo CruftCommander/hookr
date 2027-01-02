@@ -80,7 +80,7 @@ HookR has no release or published package yet. This section describes the code o
 - **Card data:** a body that appears to hold a payment card number is not stored. HookR records the rejection and still returns `202 Accepted`. A long id can look like a card number, so each source can exclude known fields from the check.
 - **Routing:** each stored event goes to every subscription that matches its source, its type, and its attributes.
 - **Delivery engine:** leased claims, retries with backoff and `Retry-After`, dead letters, a circuit breaker, and a concurrency limit per destination. Delivery is at least once, and each message carries an idempotency key.
-- **Admin API:** create, read, change, pause, and delete subscriptions, replay one event, and requeue dead letters, all under `/api/v1`. Sign-in is a token from the OpenID Connect issuer you name, and each route needs its own scope ([ADR 0010](docs/adr/0010-admin-sign-in.md)).
+- **Admin API:** create, read, change, pause, and delete subscriptions, replay one event or many, and requeue dead letters, all under `/api/v1`. Sign-in is a token from the OpenID Connect issuer you name, and each route needs its own scope ([ADR 0010](docs/adr/0010-admin-sign-in.md)).
 - **Destinations:** HTTPS with Standard Webhooks signing and a check against private addresses ([ADR 0009](docs/adr/0009-destination-address-check.md)), AWS SQS, standard AWS SNS topics, and in-process handlers. The SQS and SNS sinks are tested against fakes, not against AWS.
 
 ### Deliver events to a subscriber
@@ -132,7 +132,7 @@ A subscription sends the events of one source to one destination. To set one up:
      }'
    ```
 
-HookR then sends each new event that matches, signed the [Standard Webhooks](https://www.standardwebhooks.com/) way. An event that arrived before the subscription isn't sent.
+HookR then sends each new event that matches, signed the [Standard Webhooks](https://www.standardwebhooks.com/) way. An event that arrived before the subscription isn't sent, unless you [replay it](#send-stored-events-again).
 
 | Field | Required | Description |
 | --- | --- | --- |
@@ -152,6 +152,28 @@ HookR then sends each new event that matches, signed the [Standard Webhooks](htt
 
 > [!WARNING]
 > Whoever holds `subscriptions:write` chooses where your events go: to any public HTTPS address, to the internal ones you allow, and to any SQS queue or SNS topic that HookR's AWS role can send to. Give the role `sqs:SendMessage`, `sqs:GetQueueUrl`, and `sns:Publish` on the exact queues and topics you use, never on `*`.
+
+### Send stored events again
+
+`POST /api/v1/replays` sends stored events again, for a subscriber that is new or that missed some. It needs `events:replay`. Send a dry run first: it returns the count and changes nothing.
+
+```json
+{
+  "dryRun": true,
+  "receivedFrom": "2027-01-01T00:00:00Z",
+  "receivedTo": "2027-01-02T00:00:00Z",
+  "subscriptionId": "3f0c6a52-5d0e-4c3b-9a53-0c7c1f6f2b11"
+}
+```
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `dryRun` | Yes | `true` counts. `false` queues the deliveries. |
+| `receivedFrom`, `receivedTo` | Yes | When HookR received the events: from the first time, up to but not including the second. |
+| `subscriptionId` | No | Send only to this subscription, and every event that it matches now, whether or not it got the event before. Without it, each event goes again to the subscriptions it already went to. |
+| `source`, `type` | No | Only events from this source, or of exactly this type, such as `github.push`. |
+
+Each delivery keeps its event's `webhook-id`, so a subscriber that already has the event can skip it. One call queues up to 10,000 deliveries. If more match, it queues none and answers `422` with the count, so use a shorter time range. A second call with the same body sends everything again.
 
 ### Keep subscriptions in a file
 
