@@ -26,6 +26,12 @@
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
   </ItemGroup>
 
+  <ItemGroup Label="AWS sinks">
+    <!-- SQS and SNS destinations (card P-13). Used only by HookR.Sinks.Aws. -->
+    <PackageVersion Include="AWSSDK.SimpleNotificationService" Version="4.1.100.1" />
+    <PackageVersion Include="AWSSDK.SQS" Version="4.1.100.2" />
+  </ItemGroup>
+
   <ItemGroup Label="Test stack">
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.16" />

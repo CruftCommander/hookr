@@ -17,7 +17,7 @@ public class CloudEventsSdkTests
     [Fact]
     public void Every_src_project_is_checked() =>
         ShippedAssemblyNames().ShouldBe(
-            ["HookR.AspNetCore", "HookR.Core", "HookR.Host", "HookR.Sinks.Http", "HookR.Storage.Postgres", "HookR.Storage.SqlServer", "HookR.Verifiers"]);
+            ["HookR.AspNetCore", "HookR.Core", "HookR.Host", "HookR.Sinks.Aws", "HookR.Sinks.Http", "HookR.Storage.Postgres", "HookR.Storage.SqlServer", "HookR.Verifiers"]);
 
     private static string[] ShippedAssemblyNames() =>
         Directory.EnumerateFiles(AppContext.BaseDirectory, "HookR.*.dll")

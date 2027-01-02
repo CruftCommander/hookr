@@ -30,6 +30,7 @@
     <ProjectReference Include="../../src/HookR.AspNetCore/HookR.AspNetCore.csproj" />
     <ProjectReference Include="../../src/HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
     <ProjectReference Include="../../src/HookR.Storage.SqlServer/HookR.Storage.SqlServer.csproj" />
+    <ProjectReference Include="../../src/HookR.Sinks.Aws/HookR.Sinks.Aws.csproj" />
     <ProjectReference Include="../../src/HookR.Sinks.Http/HookR.Sinks.Http.csproj" />
     <ProjectReference Include="../../src/HookR.Host/HookR.Host.csproj" />
   </ItemGroup>

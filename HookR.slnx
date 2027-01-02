@@ -3,6 +3,7 @@
     <Project Path="src/HookR.AspNetCore/HookR.AspNetCore.csproj" />
     <Project Path="src/HookR.Core/HookR.Core.csproj" />
     <Project Path="src/HookR.Host/HookR.Host.csproj" />
+    <Project Path="src/HookR.Sinks.Aws/HookR.Sinks.Aws.csproj" />
     <Project Path="src/HookR.Sinks.Http/HookR.Sinks.Http.csproj" />
     <Project Path="src/HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
     <Project Path="src/HookR.Storage.SqlServer/HookR.Storage.SqlServer.csproj" />
@@ -12,6 +13,7 @@
     <Project Path="tests/HookR.ArchitectureTests/HookR.ArchitectureTests.csproj" />
     <Project Path="tests/HookR.AspNetCore.Tests/HookR.AspNetCore.Tests.csproj" />
     <Project Path="tests/HookR.Core.Tests/HookR.Core.Tests.csproj" />
+    <Project Path="tests/HookR.Sinks.Aws.Tests/HookR.Sinks.Aws.Tests.csproj" />
     <Project Path="tests/HookR.Sinks.Http.Tests/HookR.Sinks.Http.Tests.csproj" />
     <Project Path="tests/HookR.Storage.Tests/HookR.Storage.Tests.csproj" />
     <Project Path="tests/HookR.Verifiers.Tests/HookR.Verifiers.Tests.csproj" />

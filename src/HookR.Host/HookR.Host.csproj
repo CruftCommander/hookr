@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../HookR.AspNetCore/HookR.AspNetCore.csproj" />
+    <ProjectReference Include="../HookR.Sinks.Aws/HookR.Sinks.Aws.csproj" />
     <ProjectReference Include="../HookR.Sinks.Http/HookR.Sinks.Http.csproj" />
     <ProjectReference Include="../HookR.Storage.Postgres/HookR.Storage.Postgres.csproj" />
   </ItemGroup>
