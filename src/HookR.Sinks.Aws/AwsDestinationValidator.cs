@@ -32,4 +32,12 @@ internal sealed class AwsDestinationValidator(string kind) : IDestinationValidat
             ? destination
             : new SubscriptionDestination(destination.Kind, JsonSerializer.SerializeToElement(new Dictionary<string, string> { [AwsDestination.ArnSetting] = MaskText }));
     }
+
+    /// <summary>The ARN. Two message groups of one queue share a key, because they share the queue.</summary>
+    /// <param name="destination">A destination of this kind.</param>
+    public string? KeyFor(SubscriptionDestination destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return AwsDestination.Read(kind, destination.Settings, out var aws) is null ? aws!.Arn : null;
+    }
 }

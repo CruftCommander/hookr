@@ -83,6 +83,14 @@ internal sealed class HandlerDestinationValidator(IServiceProviderIsKeyedService
             : destination with { Settings = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [HandlerSink.NameSetting] = MaskText }) };
     }
 
+    /// <summary>The handler's name, after <c>handler:</c>, so that no name can look like another kind's key.</summary>
+    /// <param name="destination">A destination of this kind.</param>
+    public string? KeyFor(SubscriptionDestination destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        return Problem(destination.Settings) is null ? $"{Kind}:{HandlerSink.NameOf(destination.Settings)}" : null;
+    }
+
     private string? Problem(JsonElement settings)
     {
         if (HandlerSink.NameOf(settings) is not { } name)

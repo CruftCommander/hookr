@@ -40,6 +40,12 @@ public sealed record OutboxDelivery(
     public long CircuitGeneration { get; init; }
 
     /// <summary>
+    /// The key of the destination whose circuit and cap this row was claimed under (card P-16). Set on a claimed row, so
+    /// its attempt counts toward that circuit even if the subscription's destination changes meanwhile.
+    /// </summary>
+    public string DestinationKey { get; init; } = string.Empty;
+
+    /// <summary>
     /// When the row was last requeued from dead letters (card M4-06), on the database clock; null if never. A requeue
     /// restarts the maximum age, so it counts from here when set.
     /// </summary>

@@ -250,8 +250,8 @@ public sealed class DispatcherTests
     [Fact]
     public async Task A_recorded_attempt_reports_its_outcome_and_claim_generation_to_the_circuit()
     {
-        var first = Claimed() with { CircuitGeneration = 7 };
-        var second = Claimed() with { CircuitGeneration = 3 };
+        var first = Claimed() with { CircuitGeneration = 7, DestinationKey = "first" };
+        var second = Claimed() with { CircuitGeneration = 3, DestinationKey = "second" };
         var store = new FakeStore(first, second);
         var random = new Random(Seed);
 
@@ -266,9 +266,9 @@ public sealed class DispatcherTests
             .RunOnceAsync(Ct);
 
         store.Reports.Select(r => r.Report).OrderBy(r => r.Generation).ShouldBe(
-            [new CircuitReport(second.SubscriptionId, 3, true), new CircuitReport(first.SubscriptionId, 7, true)]);
+            [new CircuitReport("second", 3, true), new CircuitReport("first", 7, true)]);
         store.Reports.ShouldAllBe(r => r.Options == Options.Circuit && r.Random == random);
-        failingStore.Reports.ShouldHaveSingleItem().Report.ShouldBe(new CircuitReport(second.SubscriptionId, 3, false));
+        failingStore.Reports.ShouldHaveSingleItem().Report.ShouldBe(new CircuitReport("second", 3, false));
     }
 
     [Fact]
@@ -338,7 +338,7 @@ public sealed class DispatcherTests
                 Reports.Add((report, options, random));
             }
 
-            return Task.FromResult(DestinationHealth.New(DestinationCircuit.KeyFor(report.SubscriptionId), Now));
+            return Task.FromResult(DestinationHealth.New(report.DestinationKey, Now));
         }
     }
 }

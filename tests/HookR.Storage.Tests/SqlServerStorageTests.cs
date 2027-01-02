@@ -49,11 +49,11 @@ public sealed class SqlServerStorageTests(SqlServerFixture fixture) : StorageCon
             row.WindowStartedAt, row.WindowSuccesses, row.WindowFailures);
     }
 
-    protected override async Task<int> CountLeasedAsync(string tenantId, Guid subscriptionId)
+    protected override async Task<int> CountLeasedAsync(string tenantId, params Guid[] subscriptionIds)
     {
         await using var context = new HookRDbContext(fixture.Options());
         return await context.OutboxDeliveries.CountAsync(
-            d => d.TenantId == tenantId && d.SubscriptionId == subscriptionId && d.State == DeliveryState.Leased, Ct);
+            d => d.TenantId == tenantId && subscriptionIds.Contains(d.SubscriptionId) && d.State == DeliveryState.Leased, Ct);
     }
 
     protected override async Task<IAsyncDisposable> HoldDestinationLockAsync(string tenantId, string destinationKey)

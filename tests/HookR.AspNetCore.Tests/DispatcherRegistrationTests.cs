@@ -314,7 +314,7 @@ public sealed class DispatcherRegistrationTests
         }
 
             public Task<DestinationHealth> ReportOutcomeAsync(CircuitReport report, CircuitOptions options, Random random, CancellationToken cancellationToken) =>
-            Task.FromResult(DestinationHealth.New(DestinationCircuit.KeyFor(report.SubscriptionId), FarFuture));
+            Task.FromResult(DestinationHealth.New(report.DestinationKey, FarFuture));
 
     public Task<bool> CompleteAsync(Guid deliveryId, Guid claimToken, DeliveryOutcome outcome, CancellationToken cancellationToken)
         {

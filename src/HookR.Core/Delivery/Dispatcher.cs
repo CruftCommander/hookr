@@ -87,7 +87,7 @@ public sealed class Dispatcher
         // Only a recorded attempt counts toward the circuit; a max-age dead letter made no attempt.
         if (recorded && !pastMaxAge)
         {
-            var report = new CircuitReport(delivery.SubscriptionId, delivery.CircuitGeneration, outcome.State == DeliveryState.Delivered);
+            var report = new CircuitReport(delivery.DestinationKey, delivery.CircuitGeneration, outcome.State == DeliveryState.Delivered);
             await _store.ReportOutcomeAsync(report, _options.Circuit, _random, cancellationToken).ConfigureAwait(false);
         }
 

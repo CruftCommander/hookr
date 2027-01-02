@@ -76,6 +76,28 @@ public sealed class SubscriptionEndpointTests : IDisposable
             $$$"""{"id":"{{{saved.Id}}}","source":"github","eventTypePatterns":["pull_request.*"],"attributeFilter":{},"destination":{"kind":"http","settings":{"url":"https://public.example/***"}},"signingSecretRefs":["config:orders-2027"],"maxAttempts":10,"maxAgeSeconds":86400,"paused":false,"createdAt":"2027-01-02T12:00:00\u002B00:00","updatedAt":"2027-01-02T12:00:00\u002B00:00"}""");
     }
 
+    [Theory]
+    [InlineData("http", "{\"url\": \"" + PublicUrl + "\"}", "https://public.example/hooks/" + Hidden)]
+    [InlineData("sqs", "{\"arn\": \"" + QueueArn + "\"}", QueueArn)]
+    [InlineData("handler", "{\"name\": \"audit\"}", "handler:audit")]
+    public async Task A_saved_destination_gets_its_key_and_no_answer_shows_it(string kind, string settings, string key)
+    {
+        await using var app = await StartAsync();
+        _store.Rows.Add(Existing() with { Destination = Http(PublicUrl) with { Key = "before" } });
+        var destination = $$$"""{"kind": "{{{kind}}}", "settings": {{{settings}}}}""";
+
+        using var created = await SendAsync(app, HttpMethod.Post, Route, Good("destination", destination));
+        using var changed = await SendAsync(app, HttpMethod.Patch, $"{Route}/{_store.Rows[0].Id}", $$$"""{"destination": {{{destination}}}}""");
+        using var listed = await SendAsync(app, HttpMethod.Get, Route);
+
+        (created.StatusCode, changed.StatusCode).ShouldBe((HttpStatusCode.Created, HttpStatusCode.OK));
+        _store.Rows.Select(row => row.Destination.Key).ShouldBe([key, key]);
+        foreach (var answer in new[] { created, changed, listed })
+        {
+            (await answer.Content.ReadAsStringAsync(Ct)).ShouldNotContain("\"key\"", Case.Insensitive);
+        }
+    }
+
     [Fact]
     public async Task Create_takes_every_field()
     {
@@ -234,7 +256,7 @@ public sealed class SubscriptionEndpointTests : IDisposable
         var existing = Existing() with
         {
             Source = "no-longer-configured",
-            Destination = Http("https://unknown.example/hooks"),
+            Destination = Http("https://unknown.example/hooks") with { Key = "https://unknown.example/hooks" },
             SigningSecretRefs = ["config:no-longer-configured"],
             MaxAttempts = 3,
             MaxAge = TimeSpan.FromMinutes(5),
@@ -314,7 +336,7 @@ public sealed class SubscriptionEndpointTests : IDisposable
     public async Task A_subscription_whose_handler_is_gone_shows_no_settings_and_can_still_be_paused()
     {
         await using var app = await StartAsync();
-        var existing = Existing() with { Destination = new SubscriptionDestination("handler", JsonSerializer.SerializeToElement(new { name = Hidden })) };
+        var existing = Existing() with { Destination = new SubscriptionDestination("handler", JsonSerializer.SerializeToElement(new { name = Hidden }), "handler:" + Hidden) };
         _store.Rows.Add(existing);
 
         using var response = await SendAsync(app, HttpMethod.Patch, $"{Route}/{existing.Id}", """{"paused": true}""");
@@ -411,7 +433,7 @@ public sealed class SubscriptionEndpointTests : IDisposable
     private static SubscriptionDestination Http(string url) => new("http", JsonSerializer.SerializeToElement(new { url }));
 
     private static Subscription Existing() => new(
-        Guid.CreateVersion7(), "github", ["pull_request.*"], new Dictionary<string, string>(), Http(PublicUrl), ["config:orders-2027"], 10, TimeSpan.FromHours(24), false, Now, Now);
+        Guid.CreateVersion7(), "github", ["pull_request.*"], new Dictionary<string, string>(), Http(PublicUrl) with { Key = PublicUrl[..PublicUrl.IndexOf('?', StringComparison.Ordinal)] }, ["config:orders-2027"], 10, TimeSpan.FromHours(24), false, Now, Now);
 
     /// <summary>The smallest request that is accepted, with one field replaced or added.</summary>
     private static string Good(string? field = null, string value = "null")
@@ -505,6 +527,8 @@ public sealed class SubscriptionEndpointTests : IDisposable
             Task.FromResult<IReadOnlyList<string>>([]);
 
         public SubscriptionDestination Mask(SubscriptionDestination destination) => destination;
+
+        public string? KeyFor(SubscriptionDestination destination) => null;
     }
 
     private sealed class MemoryStore : ISubscriptionStore

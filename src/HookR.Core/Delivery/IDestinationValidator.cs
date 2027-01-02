@@ -29,4 +29,13 @@ public interface IDestinationValidator
     /// </summary>
     /// <param name="destination">A destination of this kind.</param>
     SubscriptionDestination Mask(SubscriptionDestination destination);
+
+    /// <summary>
+    /// What identifies the destination (card P-16): the same text for two subscriptions that send to one place, whatever
+    /// else their settings say. It never holds a part that can carry a token, such as a URL's query. Two kinds never give
+    /// the same key.
+    /// </summary>
+    /// <param name="destination">A destination of this kind.</param>
+    /// <returns>The key; null when the settings are not valid.</returns>
+    string? KeyFor(SubscriptionDestination destination);
 }
