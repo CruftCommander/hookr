@@ -158,6 +158,26 @@ public sealed class AdminEndpointTests : IDisposable
         almostValid.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task A_token_that_does_not_say_when_it_starts_is_accepted_until_it_expires()
+    {
+        await using var app = await StartAsync(new FakeRecoveryStore());
+
+        using var current = await With(app, _issuer.Token(c => c.Remove("nbf"))).PostAsync(Requeue, Json(DryRun), Ct);
+        using var expired = await With(app, _issuer.Token(c =>
+        {
+            c.Remove("nbf");
+            c["exp"] = Seconds(-61);
+        })).PostAsync(Requeue, Json(DryRun), Ct);
+
+        current.StatusCode.ShouldBe(HttpStatusCode.OK);
+        expired.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public void HookRs_own_lifetime_check_refuses_a_token_that_never_expires() =>
+        AdminBearer.IsCurrent(notBefore: null, expires: null, Now.UtcDateTime).ShouldBeFalse();
+
     [Theory]
     [InlineData("scope", "events:replay")]
     [InlineData("scope", "events:read events:replay audit:read")]
@@ -368,6 +388,21 @@ public sealed class AdminEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task A_host_that_signs_in_every_request_can_still_answer_one_that_matches_no_route()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var app = await StartAsync(new FakeRecoveryStore(), logs, configure: services =>
+            services.AddAuthorization(options => options.FallbackPolicy = options.GetPolicy(HookRAdminExtensions.AdminPolicy)));
+
+        using var signedIn = await SignedIn(app).GetAsync("/nowhere", Ct);
+        using var stranger = await With(app, token: null).GetAsync("/nowhere", Ct);
+
+        signedIn.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        stranger.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        logs.Entries.ShouldNotContain(entry => entry.Text.StartsWith("Admin call", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Replay_returns_202_with_the_replay_id_and_count()
     {
         var eventId = Guid.CreateVersion7();
@@ -526,7 +561,8 @@ public sealed class AdminEndpointTests : IDisposable
         return response.StatusCode;
     }
 
-    private async Task<WebApplication> StartAsync(FakeRecoveryStore store, CapturingLoggerProvider? logs = null, Dictionary<string, string?>? settings = null)
+    private async Task<WebApplication> StartAsync(
+        FakeRecoveryStore store, CapturingLoggerProvider? logs = null, Dictionary<string, string?>? settings = null, Action<IServiceCollection>? configure = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseTestServer();
@@ -536,6 +572,7 @@ public sealed class AdminEndpointTests : IDisposable
         builder.Services.AddSingleton<IDeliveryRecoveryStore>(store);
         builder.Services.AddHookRAdmin(builder.Configuration);
         builder.Services.Configure<JwtBearerOptions>(HookRAdminExtensions.BearerScheme, options => options.BackchannelHttpHandler = _issuer);
+        configure?.Invoke(builder.Services);
 
         var app = builder.Build();
         app.UseAuthentication();
