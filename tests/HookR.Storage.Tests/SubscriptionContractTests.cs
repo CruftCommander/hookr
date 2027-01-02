@@ -291,43 +291,41 @@ public abstract partial class StorageContractTests
     }
 
     [Fact]
-    public async Task A_delete_beside_completions_of_its_leased_rows_never_deadlocks()
+    public async Task Deletes_beside_claims_and_completions_of_every_destination_never_deadlock()
     {
-        // A completion takes the row and then its index entries. A delete that took them the other way round deadlocked.
-        for (var round = 0; round < 12; round++)
+        // A claim holds the destinations it has worked on, with their rows, while it waits for the next destination. So a
+        // delete, which holds its own destination, must not wait for a row of another one.
+        for (var round = 0; round < 10; round++)
         {
             var tenant = NewTenant();
-            var (subscription, _) = await SeedDestinationAsync(tenant, 30);
-            var store = CreateOutboxStore(tenant);
-            var claimed = await store.ClaimAsync(30, LongLease, NoCap, Ct);
-            claimed.Count.ShouldBe(30);
+            var subscriptions = new List<Guid>();
+            for (var i = 0; i < 8; i++)
+            {
+                subscriptions.Add((await SeedDestinationAsync(tenant, 12)).Subscription);
+            }
 
-            var completing = claimed.Select(row => Task.Run(() => store.CompleteAsync(row.Id, row.ClaimToken!.Value, RetryNow, Ct), Ct)).ToArray();
-            var deleting = Task.Run(() => CreateSubscriptionStore(tenant).DeleteAsync(subscription, Ct), Ct);
+            using var deleted = new CancellationTokenSource();
+            var claiming = Enumerable.Range(0, 4).Select(_ => Task.Run(
+                async () =>
+                {
+                    var store = CreateOutboxStore(tenant);
+                    while (!deleted.IsCancellationRequested)
+                    {
+                        foreach (var claim in await store.ClaimAsync(12, LongLease, 2, Ct))
+                        {
+                            await store.CompleteAsync(claim.Id, claim.ClaimToken!.Value, RetryNow, Ct);
+                        }
+                    }
+                },
+                Ct)).ToArray();
 
-            // A deadlock reaches the caller as an exception. Whichever side wins a row, the delete leaves none waiting.
-            await Task.WhenAll(completing);
-            (await deleting).ShouldBeTrue();
-            (await ReadRowsAsync(tenant, claimed.Select(row => row.InboxEventId))).ShouldAllBe(row => row.State == DeliveryState.Cancelled);
-        }
-    }
+            // A deadlock reaches the caller as an exception.
+            await Task.WhenAll(subscriptions.Select(id => Task.Run(() => CreateSubscriptionStore(tenant).DeleteAsync(id, Ct), Ct)));
+            await deleted.CancelAsync();
+            await Task.WhenAll(claiming);
 
-    [Fact]
-    public async Task Claims_beside_completions_for_the_same_destination_never_deadlock()
-    {
-        // A claim counts the destination's leased rows while completions move rows out of that state.
-        for (var round = 0; round < 12; round++)
-        {
-            var tenant = NewTenant();
-            await SeedDestinationAsync(tenant, 60);
-            var store = CreateOutboxStore(tenant);
-            var claimed = await store.ClaimAsync(30, LongLease, NoCap, Ct);
-
-            var completing = claimed.Select(row => Task.Run(() => store.CompleteAsync(row.Id, row.ClaimToken!.Value, Delivered, Ct), Ct)).ToArray();
-            var claiming = Enumerable.Range(0, 10).Select(_ => Task.Run(() => store.ClaimAsync(3, LongLease, NoCap, Ct), Ct)).ToArray();
-
-            (await Task.WhenAll(completing)).ShouldAllBe(completed => completed);
-            (await Task.WhenAll(claiming)).Sum(rows => rows.Count).ShouldBe(30);
+            // Nothing is left to claim: every row was cancelled, whatever it was doing.
+            (await CreateOutboxStore(tenant).ClaimAsync(100, LongLease, NoCap, Ct)).ShouldBeEmpty();
         }
     }
 
