@@ -290,6 +290,47 @@ public abstract partial class StorageContractTests
         await Should.ThrowAsync<ArgumentException>(() => store.ListAsync(string.Empty, Ct));
     }
 
+    [Fact]
+    public async Task A_delete_beside_completions_of_its_leased_rows_never_deadlocks()
+    {
+        // A completion takes the row and then its index entries. A delete that took them the other way round deadlocked.
+        for (var round = 0; round < 12; round++)
+        {
+            var tenant = NewTenant();
+            var (subscription, _) = await SeedDestinationAsync(tenant, 30);
+            var store = CreateOutboxStore(tenant);
+            var claimed = await store.ClaimAsync(30, LongLease, NoCap, Ct);
+            claimed.Count.ShouldBe(30);
+
+            var completing = claimed.Select(row => Task.Run(() => store.CompleteAsync(row.Id, row.ClaimToken!.Value, RetryNow, Ct), Ct)).ToArray();
+            var deleting = Task.Run(() => CreateSubscriptionStore(tenant).DeleteAsync(subscription, Ct), Ct);
+
+            // A deadlock reaches the caller as an exception. Whichever side wins a row, the delete leaves none waiting.
+            await Task.WhenAll(completing);
+            (await deleting).ShouldBeTrue();
+            (await ReadRowsAsync(tenant, claimed.Select(row => row.InboxEventId))).ShouldAllBe(row => row.State == DeliveryState.Cancelled);
+        }
+    }
+
+    [Fact]
+    public async Task Claims_beside_completions_for_the_same_destination_never_deadlock()
+    {
+        // A claim counts the destination's leased rows while completions move rows out of that state.
+        for (var round = 0; round < 12; round++)
+        {
+            var tenant = NewTenant();
+            await SeedDestinationAsync(tenant, 60);
+            var store = CreateOutboxStore(tenant);
+            var claimed = await store.ClaimAsync(30, LongLease, NoCap, Ct);
+
+            var completing = claimed.Select(row => Task.Run(() => store.CompleteAsync(row.Id, row.ClaimToken!.Value, Delivered, Ct), Ct)).ToArray();
+            var claiming = Enumerable.Range(0, 10).Select(_ => Task.Run(() => store.ClaimAsync(3, LongLease, NoCap, Ct), Ct)).ToArray();
+
+            (await Task.WhenAll(completing)).ShouldAllBe(completed => completed);
+            (await Task.WhenAll(claiming)).Sum(rows => rows.Count).ShouldBe(30);
+        }
+    }
+
     protected internal static Subscription NewSubscription() => new(
         Guid.CreateVersion7(),
         Source: "github",
